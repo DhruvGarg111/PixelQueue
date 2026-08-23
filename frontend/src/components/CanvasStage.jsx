@@ -8,6 +8,7 @@ import { KeyboardShortcutModal } from "./KeyboardShortcutModal";
 
 const ACTIVE_STROKE = "#0DDFF2"; // primary cyan
 const IDLE_STROKE = "rgba(13,223,242,0.4)";
+const DIM_STROKE = "rgba(13,223,242,0.12)";
 const DRAFT_STROKE = "#A855F7"; // purple-500 for draft to distinguish
 const ZOOM_STEP = 0.15;
 const MIN_ZOOM = 0.25;
@@ -23,14 +24,34 @@ function distance(a, b) {
     return Math.sqrt(dx * dx + dy * dy);
 }
 
-export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
+/**
+ * Canvas + Konva annotation stage.
+ *
+ * In review (readOnly) mode the stage renders a provided annotation set
+ * with no drawing or dragging: the highlighted annotation is drawn at
+ * full emphasis and the rest are dimmed when `dimNonSelected` is set.
+ * `onSelectAnnotation` is invoked instead of the store selection.
+ */
+export function CanvasStage({
+    imageUrl,
+    imageWidth,
+    imageHeight,
+    readOnly = false,
+    annotations: annotationsOverride = null,
+    highlightedId = null,
+    dimNonSelected = false,
+    onSelectAnnotation = null,
+}) {
     const [image] = useImage(imageUrl, "anonymous");
     const tool = useAnnotationStore((s) => s.tool);
-    const annotations = useAnnotationStore((s) => s.annotations);
-    const selectedId = useAnnotationStore((s) => s.selectedId);
+    const storeAnnotations = useAnnotationStore((s) => s.annotations);
+    const storeSelectedId = useAnnotationStore((s) => s.selectedId);
     const addAnnotation = useAnnotationStore((s) => s.addAnnotation);
     const updateAnnotation = useAnnotationStore((s) => s.updateAnnotation);
     const selectAnnotation = useAnnotationStore((s) => s.selectAnnotation);
+
+    const annotations = annotationsOverride ?? storeAnnotations;
+    const selectedId = highlightedId ?? storeSelectedId;
 
     const [draftBox, setDraftBox] = useState(null);
     const [draftPolygon, setDraftPolygon] = useState([]);
@@ -86,6 +107,7 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
     }
 
     function onMouseDown(evt) {
+        if (readOnly) return;
         const p = stagePoint(evt);
         if (!p) return;
         if (tool === "bbox") {
@@ -105,6 +127,7 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
     }
 
     function onMouseMove(evt) {
+        if (readOnly) return;
         if (!draftBox || tool !== "bbox") return;
         const p = stagePoint(evt);
         if (!p) return;
@@ -112,6 +135,7 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
     }
 
     function onMouseUp() {
+        if (readOnly) return;
         if (!draftBox || tool !== "bbox") return;
         const x = Math.min(draftBox.x1, draftBox.x2);
         const y = Math.min(draftBox.y1, draftBox.y2);
@@ -148,9 +172,16 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
 
     const draftPolygonPoints = draftPolygon.flatMap((p) => [p.x, p.y]);
 
+    const highlightStroke = (ann) => {
+        if (selectedId === ann.id) return ACTIVE_STROKE;
+        if (dimNonSelected && selectedId) return DIM_STROKE;
+        return IDLE_STROKE;
+    };
+
     // Memoize the annotations mapping so Konva reconciliation does not run on
     // every frame while drafting (e.g. draftBox updates on mouse move).
     const renderedAnnotations = useMemo(() => annotations.map((ann) => {
+        const isInteractive = !readOnly;
         if (ann.geometry.type === "bbox") {
             const g = ann.geometry;
             const bbox = denormalizeBBox(g, displayWidth, displayHeight);
@@ -161,10 +192,10 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
                     y={bbox.y}
                     width={bbox.w}
                     height={bbox.h}
-                    stroke={selectedId === ann.id ? ACTIVE_STROKE : IDLE_STROKE}
+                    stroke={highlightStroke(ann)}
                     strokeWidth={2 / zoom}
-                    draggable={tool === "select"}
-                    onClick={() => selectAnnotation(ann.id)}
+                    draggable={isInteractive && tool === "select"}
+                    onClick={() => (readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id))}
                     onDragEnd={(evt) => {
                         const nx = evt.target.x() / displayWidth;
                         const ny = evt.target.y() / displayHeight;
@@ -181,8 +212,8 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
         return (
             <Group
                 key={ann.id}
-                draggable={tool === "select"}
-                onClick={() => selectAnnotation(ann.id)}
+                draggable={isInteractive && tool === "select"}
+                onClick={() => (readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id))}
                 onDragEnd={(evt) => {
                     const dx = evt.target.x();
                     const dy = evt.target.y();
@@ -202,13 +233,13 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
                 <Line
                     points={points}
                     closed
-                    stroke={selectedId === ann.id ? ACTIVE_STROKE : IDLE_STROKE}
+                    stroke={highlightStroke(ann)}
                     strokeWidth={2 / zoom}
-                    fill="rgba(13,223,242,0.1)"
+                    fill={selectedId === ann.id ? "rgba(13,223,242,0.15)" : "rgba(13,223,242,0.1)"}
                 />
             </Group>
         );
-    }), [annotations, zoom, selectedId, tool, displayWidth, displayHeight, selectAnnotation, updateAnnotation]);
+    }), [annotations, zoom, selectedId, tool, displayWidth, displayHeight, readOnly, dimNonSelected, selectAnnotation, updateAnnotation, onSelectAnnotation]);
 
     return (
         <div className="w-full h-full flex items-center justify-center" ref={containerRef}>
@@ -261,12 +292,12 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
                     </Layer>
                 </Stage>
             </div>
-            {tool === "polygon" && draftPolygon.length > 0 && (
+            {!readOnly && tool === "polygon" && draftPolygon.length > 0 && (
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background-dark/80 backdrop-blur px-4 py-2 rounded text-xs text-primary font-bold border border-primary/20 font-mono">
                     Click to add points. Double-click or click near first point to finish polygon.
                 </div>
             )}
-            {tool === "bbox" && <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background-dark/80 backdrop-blur px-4 py-2 rounded text-xs text-primary font-bold border border-primary/20 font-mono">Drag to create a bounding box. Switch to select tool to reposition.</div>}
+            {!readOnly && tool === "bbox" && <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background-dark/80 backdrop-blur px-4 py-2 rounded text-xs text-primary font-bold border border-primary/20 font-mono">Drag to create a bounding box. Switch to select tool to reposition.</div>}
         </div>
     );
 }

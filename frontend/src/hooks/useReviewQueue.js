@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { getAnnotations, listTasks, reviewAnnotation } from "../api";
+import { bulkReviewAnnotations, getAnnotations, listTasks, reviewAnnotation } from "../api";
 import { getErrorMessage } from "../utils/error";
 
 /**
@@ -18,7 +18,10 @@ export const useReviewQueue = (projectId) => {
 
     const approvedCount = bundle ? bundle.annotations.filter((a) => a.status === "approved").length : 0;
     const rejectedCount = bundle ? bundle.annotations.filter((a) => a.status === "rejected").length : 0;
-    const pendingCount = bundle ? bundle.annotations.filter((a) => a.status !== "approved").length : 0;
+    // Pending means the annotation is neither approved nor rejected.
+    const pendingCount = bundle
+        ? bundle.annotations.filter((a) => a.status !== "approved" && a.status !== "rejected").length
+        : 0;
 
     const loadTasks = useCallback(async () => {
         const rows = await listTasks(projectId, "in_review");
@@ -47,9 +50,9 @@ export const useReviewQueue = (projectId) => {
         }
     }, [selectedTaskId, tasks]);
 
-    const review = useCallback(async (id, action) => {
+    const review = useCallback(async (id, action, comment) => {
         try {
-            await reviewAnnotation(id, action);
+            await reviewAnnotation(id, action, comment);
             const nextStatus = action === "approve" ? "approved" : "rejected";
             setStatus(`Annotation ${nextStatus}`);
 
@@ -68,7 +71,7 @@ export const useReviewQueue = (projectId) => {
         }
     }, [loadTasks]);
 
-    const bulkReview = useCallback(async (action) => {
+    const bulkReview = useCallback(async (action, comment) => {
         if (!bundleRef.current) return;
         const targetStatus = action === "approve" ? "approved" : "rejected";
         const candidates = bundleRef.current.annotations.filter((a) => a.status !== targetStatus);
@@ -82,21 +85,17 @@ export const useReviewQueue = (projectId) => {
         setStatus(`${verb} ${candidates.length} annotations...`);
 
         try {
-            const results = await Promise.allSettled(candidates.map((a) => reviewAnnotation(a.id, action)));
-            const succeeded = results.filter((r) => r.status === "fulfilled").length;
-            const failed = results.length - succeeded;
+            const items = candidates.map((a) => ({ annotation_id: a.id, action, comment: comment ?? null }));
+            const reviewed = await bulkReviewAnnotations(items);
+            setStatus(reviewed.length === 1
+                ? `Reviewed ${reviewed.length} annotation`
+                : `Reviewed ${reviewed.length} annotations`);
 
             const fresh = await getAnnotations(bundleRef.current.image_id);
             setBundle(fresh);
             await loadTasks();
-
-            const pastVerb = action === "approve" ? "Approved" : "Rejected";
-            setStatus(failed === 0
-                ? `${pastVerb} ${succeeded} annotation${succeeded === 1 ? "" : "s"}`
-                : `${pastVerb} ${succeeded}, failed ${failed}`
-            );
         } catch (err) {
-            setStatus(getErrorMessage(err, `${verb} all failed`));
+            setStatus(getErrorMessage(err, `${verb} failed`));
         } finally {
             setBulkProcessing(false);
         }
@@ -113,7 +112,7 @@ export const useReviewQueue = (projectId) => {
         rejectedCount,
         pendingCount,
         review,
-        approveAll: () => bulkReview("approve"),
-        rejectAll: () => bulkReview("reject"),
+        approveAll: (comment) => bulkReview("approve", comment),
+        rejectAll: (comment) => bulkReview("reject", comment),
     };
 };

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.image import ImageResponse
+
 
 class Point(BaseModel):
     x: float = Field(ge=0, le=1)
@@ -65,10 +67,24 @@ class AnnotationBundleResponse(BaseModel):
     image_id: UUID
     revision: int
     task_status: str | None = None
+    image: ImageResponse | None = None
     annotations: list[AnnotationView]
 
 
 class ReviewRequest(BaseModel):
     action: Literal["approve", "reject"]
     comment: str | None = None
+
+
+BULK_REVIEW_MAX_ITEMS = 200
+
+
+class BulkReviewItem(BaseModel):
+    annotation_id: UUID
+    action: Literal["approve", "reject"]
+    comment: str | None = None
+
+
+class BulkReviewRequest(BaseModel):
+    items: list[BulkReviewItem] = Field(min_length=1, max_length=BULK_REVIEW_MAX_ITEMS)
 

@@ -110,6 +110,13 @@ export async function reviewAnnotation(annotationId, action, comment) {
     });
 }
 
+export async function bulkReviewAnnotations(items) {
+    return apiRequest("/api/v1/annotations/bulk-review", {
+        method: "POST",
+        body: JSON.stringify({ items }),
+    });
+}
+
 export async function createExport(projectId, format) {
     return apiRequest(`/api/v1/projects/${projectId}/exports`, {
         method: "POST",
