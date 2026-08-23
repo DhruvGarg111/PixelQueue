@@ -11,6 +11,17 @@ import { useAnnotationStore } from "../store/annotationStore";
 import { getErrorMessage } from "../utils/error";
 
 /**
+ * Autosave states. Conflict means the server rejected the write because
+ * another client moved the revision forward; the local draft is preserved.
+ */
+const SAVE_IDLE = "idle";
+const SAVE_DIRTY = "dirty";
+const SAVE_SAVING = "saving";
+const SAVE_SAVED = "saved";
+const SAVE_CONFLICT = "conflict";
+const SAVE_ERROR = "error";
+
+/**
  * Manages the annotation task lifecycle: loading, autosaving,
  * SSE live-updates, and auto-label triggering.
  */
@@ -23,13 +34,17 @@ export const useAnnotationTask = (projectId) => {
     const [revision, setRevision] = useState(0);
     const [hydrating, setHydrating] = useState(false);
     const [status, setStatus] = useState("Ready");
-    const [saving, setSaving] = useState(false);
+    const [saveState, setSaveState] = useState(SAVE_IDLE);
+    const [saveError, setSaveError] = useState(null);
+    const [autoLabelState, setAutoLabelState] = useState("idle");
 
     const revisionRef = useRef(0);
     const skipNextAutosaveRef = useRef(true);
     const taskRef = useRef(null);
 
     const loadNext = async (excludeTaskId = null) => {
+        // Send any pending edits for the current task before switching away.
+        debouncedSave.flush();
         setStatus("Loading next task...");
         setHydrating(true);
         try {
@@ -41,6 +56,9 @@ export const useAnnotationTask = (projectId) => {
             setAnnotationsFromServer(bundle.annotations);
             setRevision(bundle.revision);
             revisionRef.current = bundle.revision;
+            setSaveState(SAVE_SAVED);
+            setSaveError(null);
+            setAutoLabelState("idle");
             setStatus("Task loaded");
         } finally {
             setHydrating(false);
@@ -69,8 +87,8 @@ export const useAnnotationTask = (projectId) => {
     const debouncedSave = useMemo(
         () =>
             debounce(async (imageId, expectedRevision, currentItems) => {
+                setSaveState(SAVE_SAVING);
                 try {
-                    setSaving(true);
                     const payload = {
                         expected_revision: expectedRevision,
                         annotations: currentItems.map((item) => ({
@@ -83,22 +101,29 @@ export const useAnnotationTask = (projectId) => {
                     };
 
                     const result = await saveAnnotations(imageId, payload);
+                    // Ignore responses that arrive after the task has changed.
+                    if (taskRef.current?.image_id !== imageId) return;
                     setRevision(result.revision);
                     revisionRef.current = result.revision;
-                    setStatus(`Saved revision ${result.revision}`);
+                    setSaveState(SAVE_SAVED);
+                    setSaveError(null);
                 } catch (err) {
                     const message = getErrorMessage(err, "Save failed");
-                    setStatus(`Save failed: ${message}`);
 
                     if (message.toLowerCase().includes("revision mismatch")) {
                         const latest = await getAnnotations(imageId);
+                        // Only apply the reload when still on the same image.
+                        if (taskRef.current?.image_id !== imageId) return;
                         skipNextAutosaveRef.current = true;
                         setAnnotationsFromServer(latest.annotations);
                         setRevision(latest.revision);
                         revisionRef.current = latest.revision;
+                        setSaveState(SAVE_SAVED);
+                        setSaveError(null);
+                    } else {
+                        setSaveState(SAVE_ERROR);
+                        setSaveError(message);
                     }
-                } finally {
-                    setSaving(false);
                 }
             }, 800),
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,11 +134,20 @@ export const useAnnotationTask = (projectId) => {
         if (!task || hydrating) return;
         if (skipNextAutosaveRef.current) {
             skipNextAutosaveRef.current = false;
+            setSaveState(SAVE_SAVED);
             return;
         }
+        setSaveState(SAVE_DIRTY);
         debouncedSave(task.image_id, revisionRef.current, annotations);
-        return () => debouncedSave.cancel();
     }, [annotations, debouncedSave, hydrating, task]);
+
+    // Flush a pending save when the page unmounts so edits are not lost.
+    useEffect(
+        () => () => {
+            debouncedSave.flush();
+        },
+        [debouncedSave],
+    );
 
     useEffect(() => { revisionRef.current = revision; }, [revision]);
     useEffect(() => { taskRef.current = task; }, [task]);
@@ -139,7 +173,9 @@ export const useAnnotationTask = (projectId) => {
                             setAnnotationsFromServer(bundle.annotations);
                             setRevision(bundle.revision);
                             revisionRef.current = bundle.revision;
-                            setStatus("Auto-label complete");
+                            setAutoLabelState("completed");
+                            setSaveState(SAVE_SAVED);
+                            setSaveError(null);
                         })
                         .catch(() => undefined);
                 }
@@ -159,11 +195,13 @@ export const useAnnotationTask = (projectId) => {
 
     const onAutoLabel = async () => {
         if (!task) return;
+        setAutoLabelState("queued");
         setStatus("Queueing auto-label...");
         try {
             await triggerAutoLabel(task.image_id);
-            setStatus("Auto-label job queued.");
+            setStatus("Auto-label job queued");
         } catch (err) {
+            setAutoLabelState("failed");
             setStatus(getErrorMessage(err, "Auto-label failed"));
         }
     };
@@ -172,7 +210,9 @@ export const useAnnotationTask = (projectId) => {
         task,
         revision,
         status,
-        saving,
+        saveState,
+        saveError,
+        autoLabelState,
         handleLoadNext,
         loadNext,
         onAutoLabel,

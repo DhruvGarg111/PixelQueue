@@ -13,12 +13,32 @@ const getImageDimensions = async (file) => {
 
 const normalizeUploadError = (error) => getErrorMessage(error, "Upload failed");
 
+const stateLabels = {
+    reading: "Reading",
+    uploading: "Uploading...",
+    committing: "Validating...",
+    completed: "Uploaded",
+    failed: "Failed",
+};
+
 /**
  * Handles single and batch image uploads with presigned S3 URLs.
- * Returns upload state and an `onUpload` handler for file inputs.
+ * Tracks one progress row per file (reading -> uploading -> validating
+ * -> uploaded/failed) and keeps processing later files when one fails.
  */
-export const useImageUpload = (projectId, { onComplete, onStatusChange }) => {
+export const useImageUpload = (projectId, { onComplete } = {}) => {
+    const [uploads, setUploads] = useState([]);
+    const [summary, setSummary] = useState(null);
     const [uploading, setUploading] = useState(false);
+
+    const updateFile = (id, patch) => {
+        setUploads((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+    };
+
+    const reset = () => {
+        setUploads([]);
+        setSummary(null);
+    };
 
     const onUpload = async (e) => {
         if (!projectId) return;
@@ -26,20 +46,29 @@ export const useImageUpload = (projectId, { onComplete, onStatusChange }) => {
         const files = Array.from(e.target.files || []);
         if (!files.length) return;
 
+        const rows = files.map((file) => ({
+            id: crypto.randomUUID(),
+            name: file.name,
+            state: "reading",
+            message: null,
+        }));
+        setUploads(rows);
+        setSummary(null);
         setUploading(true);
-        onStatusChange?.(`Uploading ${files.length} image${files.length === 1 ? "" : "s"}...`);
 
         try {
             let uploadedCount = 0;
             const failures = [];
 
-            for (let i = 0; i < files.length; i += 1) {
+            for (let i = 0; i < rows.length; i += 1) {
+                const row = rows[i];
                 const file = files[i];
                 const contentType = file.type || "image/png";
-                onStatusChange?.(`Uploading ${i + 1}/${files.length}: ${file.name}`);
 
                 try {
                     const dims = await getImageDimensions(file);
+                    updateFile(row.id, { state: "uploading" });
+
                     const presigned = await presignUpload(projectId, file.name, contentType);
 
                     const putRes = await fetch(presigned.upload_url, {
@@ -49,41 +78,32 @@ export const useImageUpload = (projectId, { onComplete, onStatusChange }) => {
                     });
                     if (!putRes.ok) throw new Error(`upload failed (${putRes.status})`);
 
+                    updateFile(row.id, { state: "committing" });
                     await commitUpload(projectId, {
                         object_key: presigned.object_key,
                         width: dims.width,
                         height: dims.height,
                     });
+
+                    updateFile(row.id, { state: "completed" });
                     uploadedCount += 1;
                 } catch (err) {
-                    failures.push({ fileName: file.name, message: normalizeUploadError(err) });
+                    const message = normalizeUploadError(err);
+                    updateFile(row.id, { state: "failed", message });
+                    failures.push({ fileName: file.name, message });
                 }
             }
 
+            setSummary({ total: rows.length, ok: uploadedCount, failed: failures.length });
+
             if (uploadedCount > 0) {
-                onStatusChange?.(`Uploaded ${uploadedCount}/${files.length}. Loading task...`);
                 await onComplete?.();
             }
-
-            if (failures.length > 0) {
-                const first = failures[0];
-                const moreCount = failures.length - 1;
-                const moreText = moreCount > 0 ? ` (+${moreCount} more)` : "";
-                onStatusChange?.(
-                    uploadedCount > 0
-                        ? `Uploaded ${uploadedCount}/${files.length} images. Failed: ${first.fileName} (${first.message})${moreText}`
-                        : `Upload failed: ${first.fileName} (${first.message})${moreText}`,
-                );
-            } else if (uploadedCount > 0) {
-                onStatusChange?.(`Uploaded ${uploadedCount} image${uploadedCount === 1 ? "" : "s"} successfully.`);
-            }
-        } catch (err) {
-            onStatusChange?.(normalizeUploadError(err));
         } finally {
             setUploading(false);
             e.target.value = "";
         }
     };
 
-    return { uploading, onUpload };
+    return { uploads, summary, uploading, stateLabels, onUpload, reset };
 };

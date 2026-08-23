@@ -31,8 +31,6 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
     const addAnnotation = useAnnotationStore((s) => s.addAnnotation);
     const updateAnnotation = useAnnotationStore((s) => s.updateAnnotation);
     const selectAnnotation = useAnnotationStore((s) => s.selectAnnotation);
-    const undo = useAnnotationStore((s) => s.undo);
-    const redo = useAnnotationStore((s) => s.redo);
 
     const [draftBox, setDraftBox] = useState(null);
     const [draftPolygon, setDraftPolygon] = useState([]);
@@ -149,8 +147,6 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
     }
 
     const draftPolygonPoints = draftPolygon.flatMap((p) => [p.x, p.y]);
-    const canUndo = useAnnotationStore((s) => s._past.length > 0);
-    const canRedo = useAnnotationStore((s) => s._future.length > 0);
 
     // Memoize the annotations mapping so Konva reconciliation does not run on
     // every frame while drafting (e.g. draftBox updates on mouse move).
@@ -217,15 +213,8 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
     return (
         <div className="w-full h-full flex items-center justify-center" ref={containerRef}>
             <div className="relative bg-[#0A1112] rounded overflow-hidden border border-primary/20">
-                {/* --- Zoom & Undo toolbar --- */}
+                {/* --- Zoom toolbar --- */}
                 <div className="absolute top-2 right-2 z-10 flex gap-1 p-1 bg-background-dark/80 backdrop-blur rounded border border-primary/20">
-                    <button onClick={undo} disabled={!canUndo} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 disabled:opacity-30 transition-colors duration-150" title="Undo (Ctrl+Z)">
-                        <span className="material-symbols-outlined text-[16px]">undo</span>
-                    </button>
-                    <button onClick={redo} disabled={!canRedo} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 disabled:opacity-30 transition-colors duration-150" title="Redo (Ctrl+Y)">
-                        <span className="material-symbols-outlined text-[16px]">redo</span>
-                    </button>
-                    <div className="w-px bg-primary/20 mx-0.5" />
                     <button onClick={zoomOut} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Zoom Out (Ctrl+-)">
                         <span className="material-symbols-outlined text-[16px]">zoom_out</span>
                     </button>
@@ -235,7 +224,7 @@ export function CanvasStage({ imageUrl, imageWidth, imageHeight }) {
                     <button onClick={zoomIn} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Zoom In (Ctrl++)">
                         <span className="material-symbols-outlined text-[16px]">zoom_in</span>
                     </button>
-                    <button onClick={zoomReset} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Fit to Screen">
+                    <button onClick={zoomReset} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Fit to image">
                         <span className="material-symbols-outlined text-[16px]">fit_screen</span>
                     </button>
                     <KeyboardShortcutModal />

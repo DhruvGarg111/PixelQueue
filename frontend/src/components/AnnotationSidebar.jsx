@@ -37,7 +37,7 @@ const AnnotationItem = React.memo(function AnnotationItem({ item, idx, isSelecte
                 value={item.label}
                 onChange={(e) => updateAnnotation(item.id, { label: e.target.value })}
                 onClick={(e) => e.stopPropagation()}
-                placeholder="Enter classification"
+                placeholder="Label"
                 className="mb-3 h-8 text-xs bg-background-dark border-primary/30 text-primary font-bold focus:border-primary"
             />
 
@@ -73,7 +73,7 @@ const AnnotationItem = React.memo(function AnnotationItem({ item, idx, isSelecte
                     removeAnnotation(item.id);
                 }}
             >
-                <span className="material-symbols-outlined text-[14px] mr-1.5">delete</span> Delete Entity
+                <span className="material-symbols-outlined text-[14px] mr-1.5">delete</span> Delete
             </Button>
         </div>
     );
@@ -92,11 +92,11 @@ export function AnnotationSidebar() {
                 <p className="text-[10px] font-mono uppercase tracking-widest text-primary/50 mb-1 font-bold">Inspector</p>
                 <div className="flex justify-between items-center">
                     <h3 className="text-base font-bold font-display text-slate-100 tracking-tight m-0">
-                        Entities
+                        Annotations
                     </h3>
                     <Badge variant="secondary" className="font-mono">{annotations.length}</Badge>
                 </div>
-                <p className="text-xs text-slate-400 mt-2">Modify labels and manage valid regions.</p>
+                <p className="text-xs text-slate-400 mt-2">Edit labels and manage boxes or polygons.</p>
             </div>
 
             <div className="flex-grow overflow-y-auto flex flex-col gap-3 p-4 bg-[#0A1112] custom-scrollbar">
@@ -120,8 +120,8 @@ export function AnnotationSidebar() {
                         <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary/50">
                             <span className="material-symbols-outlined text-[20px] mx-0">tag</span>
                         </div>
-                        <div className="text-sm font-bold text-slate-100 font-mono uppercase tracking-widest">No entities active.</div>
-                        <div className="text-xs text-slate-400">Draw a region on the canvas.</div>
+                        <div className="text-sm font-bold text-slate-100 font-mono uppercase tracking-widest">No annotations yet</div>
+                        <div className="text-xs text-slate-400">Draw on the canvas to add one.</div>
                     </div>
                 )}
             </div>

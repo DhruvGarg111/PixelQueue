@@ -2,8 +2,8 @@ import { useAnnotationStore } from "../store/annotationStore";
 
 const TOOLS = [
     { id: "select", label: "Select", hint: "Move", icon: "near_me" },
-    { id: "bbox", label: "BBox", hint: "Rect", icon: "crop_square" },
-    { id: "polygon", label: "Polygon", hint: "Mask", icon: "polyline" },
+    { id: "bbox", label: "Box", hint: "Drag", icon: "crop_square" },
+    { id: "polygon", label: "Polygon", hint: "Click", icon: "polyline" },
 ];
 
 export function ToolPalette() {
@@ -17,7 +17,8 @@ export function ToolPalette() {
                     key={item.id}
                     type="button"
                     onClick={() => setTool(item.id)}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-[4px] border-none cursor-pointer transition-colors duration-150 ${tool === item.id
+                    aria-pressed={tool === item.id}
+                    className={`flex items-center gap-2 px-3 py-1.5 rounded-[4px] border-none cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${tool === item.id
                         ? "bg-primary/20 text-primary"
                         : "bg-transparent text-slate-400 hover:bg-primary/5 hover:text-slate-100"
                         }`}
