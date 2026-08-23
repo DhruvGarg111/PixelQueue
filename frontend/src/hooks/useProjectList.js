@@ -32,23 +32,26 @@ export const useProjectList = () => {
             await createProject(name, description);
             await load();
             setStatus("Project created");
+            return true;
         } catch (err) {
             setStatus(getErrorMessage(err, "Create failed"));
+            return false;
         } finally {
             setLoading(false);
         }
     }, [load]);
 
     const onDelete = useCallback(async (projectId) => {
-        if (!window.confirm("Are you sure you want to delete this queue? This action cannot be undone.")) return;
         setLoading(true);
         setStatus(null);
         try {
             await deleteProject(projectId);
             await load();
-            setStatus("Queue terminated");
+            setStatus("Project deleted");
+            return true;
         } catch (err) {
             setStatus(getErrorMessage(err, "Delete failed"));
+            return false;
         } finally {
             setLoading(false);
         }

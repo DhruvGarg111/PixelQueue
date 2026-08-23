@@ -86,7 +86,7 @@ export function ProjectTeamPanel({ projectId, canManage }) {
                 <div>
                     <p className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/60">Project team</p>
                     <p className="mt-1 text-sm text-slate-300">
-                        {loading ? "Syncing collaborator roster..." : `${members.length} active member${members.length === 1 ? "" : "s"}`}
+                        {loading ? "Loading members..." : `${members.length} active member${members.length === 1 ? "" : "s"}`}
                     </p>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => loadMembers()} className="w-auto text-[10px] font-mono uppercase tracking-[0.25em]">
@@ -121,7 +121,7 @@ export function ProjectTeamPanel({ projectId, canManage }) {
                         <Input
                             value={lookup}
                             onChange={(event) => setLookup(event.target.value)}
-                            placeholder="teammate@pixelqueue.ai"
+                            placeholder="teammate@example.com"
                             className="h-11 rounded-xl bg-background-dark/80"
                         />
                         <div className="grid gap-3 sm:grid-cols-[1fr,140px]">

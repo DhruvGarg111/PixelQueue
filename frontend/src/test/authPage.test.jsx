@@ -48,6 +48,6 @@ describe("LoginPage", () => {
 
         expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
         expect(screen.queryByLabelText(/full name/i)).not.toBeInTheDocument();
-        expect(screen.getAllByText(/return to the command center/i).length).toBeGreaterThan(0);
+        expect(screen.getByRole("heading", { name: /sign in to pixelqueue/i })).toBeInTheDocument();
     });
 });
