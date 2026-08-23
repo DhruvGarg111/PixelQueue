@@ -1,33 +1,43 @@
-"""Celery task: Export a project's approved annotations as COCO or YOLO dataset."""
+"""Celery task: export a project's approved annotations as COCO or YOLO dataset.
+
+Approved annotations are taken only from each image's current revision.
+Image bytes stream to temporary files (never held fully in memory), the
+finished ZIP is uploaded by streaming from disk, and the temporary
+directory cleans up automatically. A completed export job is never
+re-executed (idempotent), so redelivery cannot create duplicate
+artifacts. MinIO/DB hiccups retry with bounded backoff and jitter.
+"""
 
 from __future__ import annotations
 
 import json
 import tempfile
 import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+from minio.error import S3Error
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.models import ExportJob, JobStatus
+from app.models import ExportJob
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
-from app.services.minio_client import get_object_bytes, put_bytes
+from app.services.minio_client import download_to_file, put_file
 from worker.converters.geometry import geometry_to_coco, geometry_to_yolo_row
+from worker.execution import TransientJobError, begin_job, complete_job, fail_job
 
 settings = get_settings()
 
 
-def _now():
-    return datetime.now(timezone.utc)
+def _is_transient(exc: Exception) -> bool:
+    return isinstance(exc, (S3Error, OperationalError))
 
 
 def _fetch_image_and_annotation_rows(db, project_id: str):
-    """Query images and approved annotations for a given project."""
+    """Query images and current-revision approved annotations."""
     image_rows = (
         db.execute(
             text("""
@@ -106,7 +116,14 @@ def _build_yolo_labels(ann_rows, category_map, labels_dir: Path):
             fh.write(line + "\n")
 
 
-@celery_app.task(name="worker.tasks.export_dataset")
+@celery_app.task(
+    name="worker.tasks.export_dataset",
+    autoretry_for=(TransientJobError,),
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+    max_retries=3,
+)
 def export_dataset(export_id: str) -> None:
     from worker.worker_tasks import JOB_LATENCY, JOB_TOTAL
 
@@ -117,7 +134,10 @@ def export_dataset(export_id: str) -> None:
             if not export_job:
                 JOB_TOTAL.labels("export", "missing_job").inc()
                 return
-            export_job.status = JobStatus.running
+            if not begin_job(export_job):
+                # Idempotent delivery/retry: never re-run a completed export.
+                JOB_TOTAL.labels("export", "already_completed").inc()
+                return
             db.commit()
 
             image_rows, ann_rows = _fetch_image_and_annotation_rows(db, str(export_job.project_id))
@@ -134,10 +154,11 @@ def export_dataset(export_id: str) -> None:
                 images_dir.mkdir(parents=True, exist_ok=True)
                 labels_dir.mkdir(parents=True, exist_ok=True)
 
+                # Stream each image to disk instead of loading it into memory.
                 for img in image_rows:
-                    payload = get_object_bytes(img["object_key"])
                     suffix = Path(img["object_key"]).suffix or ".jpg"
-                    (images_dir / f"{img['image_id']}{suffix}").write_bytes(payload)
+                    destination = images_dir / f"{img['image_id']}{suffix}"
+                    download_to_file(img["object_key"], str(destination))
 
                 if export_job.format.value == "coco":
                     coco = _build_coco_json(image_rows, ann_rows, image_by_id, category_map)
@@ -160,16 +181,16 @@ def export_dataset(export_id: str) -> None:
                         zf.write(file_path, arcname=file_path.relative_to(root).as_posix())
 
                 object_key = f"projects/{export_job.project_id}/exports/{export_job.id}.zip"
-                put_bytes(object_key, zip_path.read_bytes(), content_type="application/zip")
+                # Stream the archive from disk rather than reading it whole.
+                put_file(object_key, str(zip_path), content_type="application/zip")
 
-            export_job.status = JobStatus.completed
             export_job.object_key = object_key
             export_job.summary_jsonb = {
                 "images": len(image_rows),
                 "approved_annotations": len(ann_rows),
                 "labels": labels,
             }
-            export_job.finished_at = _now()
+            complete_job(export_job)
             db.commit()
             JOB_TOTAL.labels("export", "completed").inc()
             publish_project_event(
@@ -177,16 +198,19 @@ def export_dataset(export_id: str) -> None:
                 "export_completed",
                 {"export_id": str(export_job.id), "object_key": object_key},
             )
+        except TransientJobError:
+            db.rollback()
+            raise
         except Exception as exc:  # noqa: BLE001
             db.rollback()
+            if _is_transient(exc):
+                raise TransientJobError(f"transient dependency failure: {type(exc).__name__}") from exc
             job = db.get(ExportJob, export_id)
             if job:
-                job.status = JobStatus.failed
-                job.error_text = str(exc)
-                job.finished_at = _now()
+                fail_job(job, exc)
                 db.commit()
                 publish_project_event(
-                    job.project_id, "export_failed", {"export_id": str(job.id), "error": str(exc)}
+                    job.project_id, "export_failed", {"export_id": str(job.id), "error": job.error_text}
                 )
             JOB_TOTAL.labels("export", "failed").inc()
             raise

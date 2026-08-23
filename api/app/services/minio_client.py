@@ -58,6 +58,18 @@ def get_object_bytes(object_key: str) -> bytes:
         response.release_conn()
 
 
+def download_to_file(object_key: str, file_path: str) -> None:
+    """Stream an object to a local file without holding it in memory."""
+    response = minio_client.get_object(settings.minio_bucket, object_key)
+    try:
+        with open(file_path, "wb") as fh:
+            for chunk in response.stream(32 * 1024):
+                fh.write(chunk)
+    finally:
+        response.close()
+        response.release_conn()
+
+
 def put_bytes(object_key: str, payload: bytes, content_type: str = "application/octet-stream") -> None:
     data = io.BytesIO(payload)
     minio_client.put_object(
@@ -65,5 +77,15 @@ def put_bytes(object_key: str, payload: bytes, content_type: str = "application/
         object_key,
         data,
         length=len(payload),
+        content_type=content_type,
+    )
+
+
+def put_file(object_key: str, file_path: str, content_type: str = "application/octet-stream") -> None:
+    """Upload a local file by streaming it from disk."""
+    minio_client.fput_object(
+        settings.minio_bucket,
+        object_key,
+        file_path,
         content_type=content_type,
     )

@@ -212,6 +212,7 @@ class AutoLabelJob(Base):
     status: Mapped[JobStatus] = mapped_column(Enum(JobStatus, name="auto_label_job_status_enum"), nullable=False, default=JobStatus.queued)
     error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_jsonb: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -227,6 +228,7 @@ class ExportJob(Base):
     object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     summary_jsonb: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

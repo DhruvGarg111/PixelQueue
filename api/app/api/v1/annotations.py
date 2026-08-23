@@ -1,4 +1,4 @@
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -31,9 +31,8 @@ from app.services.annotations import (
     review_annotation,
     save_annotation_revision,
 )
-from app.services.audit import write_audit_log
-from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
+from app.services.jobs import DispatchFailedError, create_and_dispatch_job
 from app.services.minio_client import presign_get
 
 
@@ -152,9 +151,7 @@ def trigger_auto_label(
 
     model = db.query(MLModel).filter(MLModel.is_active.is_(True)).order_by(MLModel.created_at.desc()).first()
 
-    job_id = uuid4()
     job = AutoLabelJob(
-        id=job_id,
         project_id=project_id,
         image_id=image_id,
         model_id=model.id if model else None,
@@ -162,21 +159,24 @@ def trigger_auto_label(
         base_revision=image_row.annotation_revision,
         result_jsonb={},
     )
-    db.add(job)
-    write_audit_log(
-        db,
-        actor_id=current_user.id,
-        project_id=project_id,
-        entity_type="auto_label_job",
-        entity_id=job.id,
-        action="auto_label_queued",
-        payload={"image_id": str(image_id), "base_revision": image_row.annotation_revision},
-    )
-    db.commit()
-    db.refresh(job)
-
-    celery_app.send_task("worker.tasks.auto_label_image", args=[str(job.id)])
-    publish_project_event(project_id, "auto_label_queued", {"job_id": str(job.id), "image_id": str(image_id)})
+    try:
+        job = create_and_dispatch_job(
+            db,
+            project_id=project_id,
+            job=job,
+            task_name="worker.tasks.auto_label_image",
+            entity_type="auto_label_job",
+            audit_action="auto_label_queued",
+            audit_payload={"image_id": str(image_id), "base_revision": image_row.annotation_revision},
+            event_name="auto_label_queued",
+            event_payload={"job_id": str(job.id), "image_id": str(image_id)},
+            actor_id=current_user.id,
+        )
+    except DispatchFailedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="auto-label job could not be dispatched",
+        ) from exc
     return AutoLabelCreateResponse(job_id=job.id, status=job.status.value)
 
 

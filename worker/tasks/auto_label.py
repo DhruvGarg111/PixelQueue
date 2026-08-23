@@ -5,29 +5,41 @@ the standalone ML HTTP service is gone. The write side goes through
 the shared annotation service (apply_auto_label_revision) with the
 same revision, history, task-transition, and stale-result rules as
 manual saves.
+
+Transient infrastructure failures (minio/redis/db) retry with bounded
+backoff and jitter; validation and inference failures never retry.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from minio.error import S3Error
+from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.models import AutoLabelJob, Image, JobStatus, MLModel
+from app.models import AutoLabelJob, Image, MLModel
 from app.services.annotations import apply_auto_label_revision
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
 from app.services.minio_client import get_object_bytes
+from worker.execution import TransientJobError, begin_job, complete_job, fail_job
 from worker.ml.inference import InferenceError, decode_image_bgr, run_inference
 
 settings = get_settings()
 
 
-def _now():
-    return datetime.now(timezone.utc)
+def _is_transient(exc: Exception) -> bool:
+    return isinstance(exc, (S3Error, OperationalError))
 
 
-@celery_app.task(name="worker.tasks.auto_label_image")
+@celery_app.task(
+    name="worker.tasks.auto_label_image",
+    autoretry_for=(TransientJobError,),
+    retry_backoff=True,
+    retry_backoff_max=60,
+    retry_jitter=True,
+    max_retries=3,
+)
 def auto_label_image(job_id: str) -> None:
     from worker.worker_tasks import JOB_LATENCY, JOB_TOTAL
 
@@ -38,12 +50,10 @@ def auto_label_image(job_id: str) -> None:
             if not job:
                 JOB_TOTAL.labels("auto_label", "missing_job").inc()
                 return
-            if job.status == JobStatus.completed:
-                # Idempotent delivery: a completed job has already applied.
+            if not begin_job(job):
+                # Idempotent delivery/retry: a completed job has already applied.
                 JOB_TOTAL.labels("auto_label", "already_completed").inc()
                 return
-            job.status = JobStatus.running
-            job.started_at = _now()
             db.commit()
 
             image = db.get(Image, job.image_id)
@@ -87,6 +97,7 @@ def auto_label_image(job_id: str) -> None:
                 "duration_ms": result.duration_ms,
                 "prediction_count": len(result.predictions),
             }
+            complete_job(job)
             db.commit()
 
             JOB_TOTAL.labels("auto_label", "completed" if applied else "stale").inc()
@@ -100,16 +111,17 @@ def auto_label_image(job_id: str) -> None:
                     "applied": applied,
                 },
             )
+        except TransientJobError:
+            db.rollback()
+            raise
         except Exception as exc:  # noqa: BLE001
             db.rollback()
+            if _is_transient(exc):
+                # DB/MinIO hiccup: retry with backoff + jitter.
+                raise TransientJobError(f"transient dependency failure: {type(exc).__name__}") from exc
             job = db.get(AutoLabelJob, job_id)
             if job:
-                job.status = JobStatus.failed
-                if isinstance(exc, InferenceError):
-                    job.error_text = str(exc)
-                else:
-                    job.error_text = f"auto-label failed: {exc}"
-                job.finished_at = _now()
+                fail_job(job, exc)
                 db.commit()
                 publish_project_event(
                     job.project_id,

@@ -7,9 +7,8 @@ from app.api.deps import get_current_user, require_project_role
 from app.db.session import get_db
 from app.models import ExportFormat, ExportJob, JobStatus, ProjectRole, User
 from app.schemas.jobs import ExportCreateRequest, ExportJobResponse
-from app.services.audit import write_audit_log
-from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
+from app.services.jobs import DispatchFailedError, create_and_dispatch_job
 from app.services.minio_client import presign_get
 
 
@@ -45,22 +44,25 @@ def create_export(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid export format") from exc
 
     job = ExportJob(project_id=project_id, format=export_format, status=JobStatus.queued, summary_jsonb={})
-    db.add(job)
-    db.flush()
-    write_audit_log(
-        db,
-        actor_id=current_user.id,
-        project_id=project_id,
-        entity_type="export_job",
-        entity_id=job.id,
-        action="export_queued",
-        payload={"format": export_format.value},
-    )
-    db.commit()
-    db.refresh(job)
 
-    celery_app.send_task("worker.tasks.export_dataset", args=[str(job.id)])
-    publish_project_event(project_id, "export_queued", {"export_id": str(job.id), "format": export_format.value})
+    try:
+        job = create_and_dispatch_job(
+            db,
+            project_id=project_id,
+            job=job,
+            task_name="worker.tasks.export_dataset",
+            entity_type="export_job",
+            audit_action="export_queued",
+            audit_payload={"format": export_format.value},
+            event_name="export_queued",
+            event_payload={"export_id": str(job.id), "format": export_format.value},
+            actor_id=current_user.id,
+        )
+    except DispatchFailedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="export job could not be dispatched",
+        ) from exc
     return _to_response(job)
 
 

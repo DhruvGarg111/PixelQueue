@@ -13,7 +13,9 @@ redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
 logger = logging.getLogger(__name__)
 
 
-EVENT_CHANNEL = "annotation_events"
+def project_channel(project_id: UUID) -> str:
+    """One Redis pub/sub channel per project."""
+    return f"pixelqueue:project:{project_id}"
 
 
 def publish_project_event(project_id: UUID, event: str, payload: dict | None = None) -> None:
@@ -24,7 +26,7 @@ def publish_project_event(project_id: UUID, event: str, payload: dict | None = N
         "ts": datetime.now(timezone.utc).isoformat(),
     }
     try:
-        redis_client.publish(EVENT_CHANNEL, json.dumps(body))
+        redis_client.publish(project_channel(project_id), json.dumps(body))
     except RedisError:
         # Event fanout is best-effort; business writes should not fail if redis publish fails.
         logger.exception("Failed to publish project event", extra={"project_id": str(project_id), "event": event})

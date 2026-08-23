@@ -11,7 +11,7 @@ from app.api.deps import get_current_user, require_project_role
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import ProjectRole, User
-from app.services.events import EVENT_CHANNEL
+from app.services.events import project_channel
 
 
 router = APIRouter(prefix="/events", tags=["events"])
@@ -30,7 +30,8 @@ async def stream_events(
     async def event_generator():
         redis = Redis.from_url(settings.redis_url, decode_responses=True)
         pubsub = redis.pubsub()
-        await pubsub.subscribe(EVENT_CHANNEL)
+        channel = project_channel(project_id)
+        await pubsub.subscribe(channel)
         try:
             while True:
                 if await request.is_disconnected():
@@ -48,7 +49,7 @@ async def stream_events(
                     continue
                 yield f"event: {body.get('event', 'message')}\ndata: {json.dumps(body)}\n\n"
         finally:
-            await pubsub.unsubscribe(EVENT_CHANNEL)
+            await pubsub.unsubscribe(channel)
             await pubsub.close()
             await redis.close()
 
