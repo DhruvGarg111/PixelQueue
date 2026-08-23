@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { getMe, login, register } from "../api";
 import { API_URL } from "../api/client";
 import { useAuthStore } from "../store/authStore";
@@ -61,6 +61,7 @@ function validateAuthForm(mode, fields) {
 
 export function LoginPage({ mode = "login" }) {
     const navigate = useNavigate();
+    const location = useLocation();
     const me = useAuthStore((s) => s.me);
     const bootstrapped = useAuthStore((s) => s.bootstrapped);
     const setMe = useAuthStore((s) => s.setMe);
@@ -128,7 +129,8 @@ export function LoginPage({ mode = "login" }) {
             }
             const profile = await getMe();
             setMe(profile);
-            navigate("/projects", { replace: true });
+            const from = location.state?.from?.pathname;
+            navigate(from || "/projects", { replace: true });
         } catch (err) {
             setError(getErrorMessage(err, isRegister ? "Registration failed" : "Login failed"));
         } finally {

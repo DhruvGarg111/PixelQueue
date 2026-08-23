@@ -1,4 +1,4 @@
-import { useParams, Link } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useExportsList } from "../hooks/useExportsList";
 import { ExportCard } from "../components/ExportCard";
 import { Button } from "../components/ui/Button";
@@ -8,14 +8,11 @@ export function ExportsPage() {
     const { jobs, status, busy, completedCount, failedCount, activeCount, load, trigger } = useExportsList(projectId);
 
     return (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6 p-6 overflow-y-auto custom-scrollbar">
             <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2 mb-2 text-primary">
-                        <Link to="/projects" className="text-primary/50 hover:text-primary transition-colors duration-150 mr-2 flex items-center">
-                            <span className="material-symbols-outlined text-[20px]">arrow_back</span>
-                        </Link>
-                        <span className="material-symbols-outlined text-[20px]">cloud</span>
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">cloud</span>
                         <span className="text-[11px] font-mono uppercase tracking-widest font-bold">Delivery Channel</span>
                     </div>
                     <h1 className="text-2xl font-bold tracking-tight text-slate-100 mb-1 font-display">Dataset Exporter</h1>

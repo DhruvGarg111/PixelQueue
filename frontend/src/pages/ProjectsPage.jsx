@@ -23,7 +23,7 @@ export function ProjectsPage() {
     };
 
     return (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6 p-6 overflow-y-auto custom-scrollbar">
             <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-slate-100 font-display mb-2">Workspace Dashboard</h1>
