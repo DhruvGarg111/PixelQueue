@@ -46,7 +46,10 @@ def _fetch_image_and_annotation_rows(db, project_id: str):
             text("""
                 SELECT a.id, a.image_id, a.label, a.geometry_jsonb
                 FROM annotations a
-                WHERE a.project_id = :project_id AND a.status = 'approved'
+                JOIN images i ON i.id = a.image_id
+                WHERE a.project_id = :project_id
+                  AND a.status = 'approved'
+                  AND a.revision = i.annotation_revision
                 ORDER BY a.created_at ASC
             """),
             {"project_id": project_id},

@@ -6,18 +6,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_project_role
 from app.db.session import get_db
 from app.models import (
-    Annotation,
-    AnnotationSource,
-    AnnotationStatus,
-    AnnotationVersion,
     AutoLabelJob,
     Image,
     JobStatus,
     MLModel,
     ProjectRole,
-    ReviewAction,
     Task,
-    TaskStatus,
     User,
 )
 from app.schemas.annotation import (
@@ -29,6 +23,14 @@ from app.schemas.annotation import (
 )
 from app.schemas.image import ImageResponse
 from app.schemas.jobs import AutoLabelCreateResponse
+from app.services.annotations import (
+    RevisionConflictError,
+    apply_auto_label_revision,
+    bulk_review_annotations,
+    get_current_annotations,
+    review_annotation,
+    save_annotation_revision,
+)
 from app.services.audit import write_audit_log
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
@@ -38,7 +40,7 @@ from app.services.minio_client import presign_get
 router = APIRouter(tags=["annotations"])
 
 
-def annotation_to_view(row: Annotation) -> AnnotationView:
+def annotation_to_view(row) -> AnnotationView:
     return AnnotationView(
         id=row.id,
         project_id=row.project_id,
@@ -56,6 +58,21 @@ def annotation_to_view(row: Annotation) -> AnnotationView:
     )
 
 
+def _image_response(image: Image) -> ImageResponse:
+    return ImageResponse(
+        id=image.id,
+        project_id=image.project_id,
+        object_key=image.object_key,
+        width=image.width,
+        height=image.height,
+        checksum=image.checksum,
+        annotation_revision=image.annotation_revision,
+        uploaded_by=image.uploaded_by,
+        created_at=image.created_at,
+        download_url=presign_get(image.object_key),
+    )
+
+
 @router.get("/images/{image_id}/annotations", response_model=AnnotationBundleResponse)
 def get_annotations(
     image_id: UUID,
@@ -66,32 +83,15 @@ def get_annotations(
     if not image:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="image not found")
 
-    project_id = image.project_id
-    require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
+    require_project_role(db, current_user, image.project_id, min_role=ProjectRole.annotator)
 
-    annotations = (
-        db.query(Annotation)
-        .filter(Annotation.image_id == image_id)
-        .order_by(Annotation.created_at.asc())
-        .all()
-    )
+    annotations = get_current_annotations(db, image_id)
     task = db.query(Task).filter(Task.image_id == image_id).one_or_none()
     return AnnotationBundleResponse(
         image_id=image_id,
         revision=image.annotation_revision,
         task_status=task.status.value if task else None,
-        image=ImageResponse(
-            id=image.id,
-            project_id=image.project_id,
-            object_key=image.object_key,
-            width=image.width,
-            height=image.height,
-            checksum=image.checksum,
-            annotation_revision=image.annotation_revision,
-            uploaded_by=image.uploaded_by,
-            created_at=image.created_at,
-            download_url=presign_get(image.object_key),
-        ),
+        image=_image_response(image),
         annotations=[annotation_to_view(a) for a in annotations],
     )
 
@@ -103,77 +103,36 @@ def save_annotations(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AnnotationBundleResponse:
-    image_row = db.query(Image).filter(Image.id == image_id).with_for_update().one_or_none()
-    if not image_row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="image not found")
-
-    project_id = image_row.project_id
-    require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
-
-    current_revision = int(image_row.annotation_revision)
-    if payload.expected_revision != current_revision:
+    try:
+        inserted, new_revision = save_annotation_revision(
+            db,
+            image_id=image_id,
+            expected_revision=payload.expected_revision,
+            items=payload.annotations,
+            actor=current_user,
+        )
+    except RevisionConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"message": "revision mismatch", "current_revision": current_revision},
-        )
+            detail={"message": "revision mismatch", "current_revision": exc.current_revision},
+        ) from exc
 
-    new_revision = current_revision + 1
+    image = db.get(Image, image_id)
+    publish_project_event(
+        image.project_id,
+        "annotations_saved",
+        {"image_id": str(image_id), "revision": new_revision, "count": len(inserted)},
+    )
 
-    # Replace current revision set. Historical data stays in annotation_versions.
-    db.query(Annotation).filter(Annotation.image_id == image_id).delete(synchronize_session=False)
-    inserted: list[Annotation] = []
-    for item in payload.annotations:
-        annotation_id = uuid4()
-        annotation = Annotation(
-            id=annotation_id,
-            project_id=project_id,
-            image_id=image_id,
-            label=item.label,
-            geometry_jsonb=item.geometry.model_dump(mode="json"),
-            source=AnnotationSource(item.source),
-            status=AnnotationStatus(item.status),
-            confidence=item.confidence,
-            created_by=current_user.id,
-            updated_by=current_user.id,
-            revision=new_revision,
-        )
-        db.add(annotation)
-        db.add(
-            AnnotationVersion(
-                annotation_id=annotation_id,
-                revision=new_revision,
-                geometry_jsonb=annotation.geometry_jsonb,
-                label=annotation.label,
-                source=annotation.source,
-                status=annotation.status,
-                changed_by=current_user.id,
-            )
-        )
-        inserted.append(annotation)
-
-    image_row.annotation_revision = new_revision
+    task_status = None
     task = db.query(Task).filter(Task.image_id == image_id).one_or_none()
     if task:
-        task.status = TaskStatus.in_review
-        if task.assigned_to is None:
-            task.assigned_to = current_user.id
-
-    write_audit_log(
-        db,
-        actor_id=current_user.id,
-        project_id=project_id,
-        entity_type="annotation_bundle",
-        entity_id=image_id,
-        action="annotations_saved",
-        payload={"revision": new_revision, "count": len(inserted)},
-    )
-    db.commit()
-    publish_project_event(project_id, "annotations_saved", {"image_id": str(image_id), "revision": new_revision, "count": len(inserted)})
-
+        task_status = task.status.value
     return AnnotationBundleResponse(
         image_id=image_id,
         revision=new_revision,
-        task_status=task.status.value if task else None,
+        task_status=task_status,
+        image=_image_response(image),
         annotations=[annotation_to_view(x) for x in inserted],
     )
 
@@ -192,7 +151,6 @@ def trigger_auto_label(
 
     model = db.query(MLModel).filter(MLModel.is_active.is_(True)).order_by(MLModel.created_at.desc()).first()
 
-    # Generate UUID upfront to avoid db.flush() for audit logging
     job_id = uuid4()
     job = AutoLabelJob(
         id=job_id,
@@ -200,6 +158,7 @@ def trigger_auto_label(
         image_id=image_id,
         model_id=model.id if model else None,
         status=JobStatus.queued,
+        base_revision=image_row.annotation_revision,
         result_jsonb={},
     )
     db.add(job)
@@ -210,7 +169,7 @@ def trigger_auto_label(
         entity_type="auto_label_job",
         entity_id=job.id,
         action="auto_label_queued",
-        payload={"image_id": str(image_id)},
+        payload={"image_id": str(image_id), "base_revision": image_row.annotation_revision},
     )
     db.commit()
     db.refresh(job)
@@ -221,96 +180,16 @@ def trigger_auto_label(
 
 
 @router.post("/annotations/bulk-review", response_model=list[AnnotationView])
-def bulk_review_annotations(
+def bulk_review(
     payload: BulkReviewRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[AnnotationView]:
-    """Review up to 200 annotations in one transaction.
+    rows = bulk_review_annotations(db, items=payload.items, actor=current_user)
 
-    All annotations must belong to the same image so the image revision
-    advances exactly once and the task transitions coherently.
-    """
-    annotation_ids = [item.annotation_id for item in payload.items]
-    rows = (
-        db.query(Annotation)
-        .filter(Annotation.id.in_(annotation_ids))
-        .with_for_update()
-        .all()
-    )
-    if len(rows) != len(annotation_ids):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="one or more annotations not found",
-        )
-
-    project_ids = {row.project_id for row in rows}
-    image_ids = {row.image_id for row in rows}
-    if len(image_ids) != 1 or len(project_ids) != 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="bulk review must target a single image",
-        )
-
-    project_id = project_ids.pop()
-    image_id = image_ids.pop()
-    require_project_role(db, current_user, project_id, min_role=ProjectRole.reviewer)
-
-    image = db.query(Image).filter(Image.id == image_id).with_for_update().one_or_none()
-    if not image:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="image not found")
-
-    by_id = {row.id: row for row in rows}
-    for item in payload.items:
-        annotation = by_id[item.annotation_id]
-        annotation.status = AnnotationStatus.approved if item.action == "approve" else AnnotationStatus.rejected
-        annotation.updated_by = current_user.id
-        db.add(
-            AnnotationVersion(
-                annotation_id=annotation.id,
-                revision=image.annotation_revision + 1,
-                geometry_jsonb=annotation.geometry_jsonb,
-                label=annotation.label,
-                source=annotation.source,
-                status=annotation.status,
-                changed_by=current_user.id,
-            )
-        )
-        db.add(
-            ReviewAction(
-                annotation_id=annotation.id,
-                reviewer_id=current_user.id,
-                action=item.action,
-                comment=item.comment,
-            )
-        )
-
-    image.annotation_revision = int(image.annotation_revision) + 1
-
-    task = db.query(Task).filter(Task.image_id == image_id).one_or_none()
-    if task:
-        reviewed = db.query(Annotation).filter(Annotation.image_id == image_id).all()
-        if reviewed and all(a.status == AnnotationStatus.approved for a in reviewed):
-            task.status = TaskStatus.done
-        elif any(item.action == "reject" for item in payload.items):
-            task.status = TaskStatus.in_progress
-            task.assigned_to = None
-        else:
-            task.status = TaskStatus.in_review
-
-    write_audit_log(
-        db,
-        actor_id=current_user.id,
-        project_id=project_id,
-        entity_type="annotation_bundle",
-        entity_id=image_id,
-        action="annotations_bulk_reviewed",
-        payload={"count": len(rows), "revision": image.annotation_revision},
-    )
-    db.commit()
-
+    project_id = rows[0].project_id
+    image = db.get(Image, rows[0].image_id)
     for annotation in rows:
-        db.refresh(annotation)
         publish_project_event(
             project_id,
             "annotation_reviewed",
@@ -325,77 +204,28 @@ def bulk_review_annotations(
 
 
 @router.post("/annotations/{annotation_id}/review", response_model=AnnotationView)
-def review_annotation(
+def review_annotation_route(
     annotation_id: UUID,
     payload: ReviewRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AnnotationView:
-    annotation = (
-        db.query(Annotation)
-        .filter(Annotation.id == annotation_id)
-        .with_for_update()
-        .one_or_none()
-    )
-    if not annotation:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="annotation not found")
-
-    require_project_role(db, current_user, annotation.project_id, min_role=ProjectRole.reviewer)
-    image = db.query(Image).filter(Image.id == annotation.image_id).with_for_update().one_or_none()
-    if not image:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="image not found")
-
-    new_revision = int(image.annotation_revision) + 1
-    image.annotation_revision = new_revision
-    annotation.revision = new_revision
-    annotation.status = AnnotationStatus.approved if payload.action == "approve" else AnnotationStatus.rejected
-    annotation.updated_by = current_user.id
-    db.add(
-        AnnotationVersion(
-            annotation_id=annotation.id,
-            revision=new_revision,
-            geometry_jsonb=annotation.geometry_jsonb,
-            label=annotation.label,
-            source=annotation.source,
-            status=annotation.status,
-            changed_by=current_user.id,
-        )
-    )
-    db.add(
-        ReviewAction(
-            annotation_id=annotation.id,
-            reviewer_id=current_user.id,
-            action=payload.action,
-            comment=payload.comment,
-        )
-    )
-
-    task = db.query(Task).filter(Task.image_id == annotation.image_id).one_or_none()
-    if task:
-        image_annotations = db.query(Annotation).filter(Annotation.image_id == annotation.image_id).all()
-        if image_annotations and all(a.status == AnnotationStatus.approved for a in image_annotations):
-            task.status = TaskStatus.done
-        elif payload.action == "reject":
-            # Rejected work should return to annotation queue for rework.
-            task.status = TaskStatus.in_progress
-            task.assigned_to = None
-        else:
-            task.status = TaskStatus.in_review
-
-    write_audit_log(
+    annotation = review_annotation(
         db,
-        actor_id=current_user.id,
-        project_id=annotation.project_id,
-        entity_type="annotation",
-        entity_id=annotation.id,
-        action=f"annotation_{payload.action}",
-        payload={"comment": payload.comment},
+        annotation_id=annotation_id,
+        action=payload.action,
+        comment=payload.comment,
+        actor=current_user,
     )
-    db.commit()
-    db.refresh(annotation)
+
+    image = db.get(Image, annotation.image_id)
     publish_project_event(
         annotation.project_id,
         "annotation_reviewed",
-        {"annotation_id": str(annotation.id), "action": payload.action, "revision": new_revision},
+        {
+            "annotation_id": str(annotation.id),
+            "action": payload.action,
+            "revision": image.annotation_revision,
+        },
     )
     return annotation_to_view(annotation)
