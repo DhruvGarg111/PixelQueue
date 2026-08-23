@@ -13,27 +13,20 @@ export default {
                 mono: ['"JetBrains Mono"', 'monospace'],
             },
             colors: {
-                // New Stitch theme colors
+                // Dark theme token set
                 "primary": "#0ddff2",
                 "background-light": "#f5f8f8",
                 "background-dark": "#102122",
             },
-            boxShadow: {
-                'card': 'none',
-                'floating': 'none',
-                'button': 'none',
-                'input': 'none',
-                'glow': 'none',
-                'sm': 'none'
-            },
             borderRadius: {
-                'xl': '8px',
-                '2xl': '8px',
-                '3xl': '8px',
-                'lg': '8px',
-                'md': '8px',
-                'sm': '4px',
-                "DEFAULT": "0.25rem",
+                // Two principal radii: controls (8px) and panels (16px)
+                "sm": "4px",
+                "DEFAULT": "8px",
+                "md": "8px",
+                "lg": "8px",
+                "xl": "16px",
+                "2xl": "16px",
+                "3xl": "16px",
                 "full": "9999px"
             }
         },

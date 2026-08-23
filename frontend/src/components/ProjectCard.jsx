@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { canSeeAnnotate, canSeeReview } from "../utils/projectRole";
 import { ProjectTeamPanel } from "./ProjectTeamPanel";
 
-// ⚡ Bolt Optimization: Added React.memo to prevent unnecessary re-renders of the ProjectCard component when parent state changes.
+// Memoized so list re-renders do not re-render every card on state changes.
 export const ProjectCard = React.memo(function ProjectCard({ project, me, onDelete }) {
     const effectiveRole = me?.global_role === "admin" ? "admin" : project.my_role;
     const canManageTeam = effectiveRole === "admin";

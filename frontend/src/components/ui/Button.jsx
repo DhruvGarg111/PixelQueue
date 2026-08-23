@@ -25,7 +25,7 @@ const Button = React.forwardRef(({ className, variant = "default", size = "defau
     return (
         <Comp
             className={cn(
-                "inline-flex w-full items-center justify-center rounded-[8px] font-medium transition-all duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary focus-visible:border-primary disabled:pointer-events-none disabled:opacity-50",
+                "inline-flex items-center justify-center rounded-md font-medium transition-all duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary focus-visible:border-primary disabled:pointer-events-none disabled:opacity-50",
                 buttonVariants[variant],
                 buttonSizes[size],
                 className

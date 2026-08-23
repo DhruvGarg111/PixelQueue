@@ -28,7 +28,7 @@ export function ProjectsPage() {
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-slate-100 font-display mb-2">Workspace Dashboard</h1>
                     <p className="text-sm text-slate-400">
-                        Create your own projects, assign collaborators by email, and move work from intake to export without leaving the control plane.
+                        Create your own projects, assign collaborators by email, and move work from upload to export without leaving the workspace.
                     </p>
                 </div>
                 <div className="flex items-center gap-4">
@@ -56,9 +56,6 @@ export function ProjectsPage() {
                 <div className="flex flex-col gap-2 rounded-lg p-6 border border-primary/20 bg-primary/5">
                     <p className="text-primary/70 text-xs font-mono font-medium leading-normal uppercase tracking-wider">NET.TX</p>
                     <p className="text-slate-100 tracking-tight text-xl font-bold leading-tight">Open Collaboration</p>
-                    <p className="text-[#10B981] text-sm mt-2 font-mono flex items-center gap-2">
-                        System Healthy <span className="w-2 h-2 rounded-full bg-[#10B981]"></span>
-                    </p>
                 </div>
             </div>
 

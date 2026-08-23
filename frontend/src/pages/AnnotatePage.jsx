@@ -99,14 +99,14 @@ export function AnnotatePage() {
             <div className="h-12 flex-shrink-0 border-b border-primary/20 bg-background-dark/95 px-4 flex items-center justify-between z-10 w-full">
                 <div className="flex gap-2">
                     <Button variant="secondary" size="sm" onClick={handleLoadNext} className="h-8 text-xs font-mono font-bold bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20">
-                        <span className="material-symbols-outlined text-[14px] mr-2">fast_forward</span> Load Next Chunk
+                        <span className="material-symbols-outlined text-[14px] mr-2">fast_forward</span> Next image
                     </Button>
                     <Button variant="outline" size="sm" onClick={onAutoLabel} disabled={!task} className="h-8 text-xs font-mono border-purple-500/30 text-purple-400 hover:bg-purple-500/10 font-bold">
-                        <span className="material-symbols-outlined text-[14px] mr-2">memory</span> Auto-Process
+                        <span className="material-symbols-outlined text-[14px] mr-2">memory</span> Auto-label
                     </Button>
                     <label className="inline-flex items-center justify-center rounded text-xs font-bold transition-colors duration-150 border border-primary/20 bg-background-dark text-slate-100 hover:bg-primary/5 hover:text-primary h-8 px-3 cursor-pointer font-mono uppercase tracking-wider">
                         <span className="material-symbols-outlined text-[14px] mr-2">upload</span>
-                        {uploading ? "Ingesting..." : "Ingest Media"}
+                        {uploading ? "Uploading..." : "Upload images"}
                         <input type="file" accept="image/*" multiple onChange={onUpload} hidden disabled={uploading} />
                     </label>
                 </div>
@@ -127,8 +127,8 @@ export function AnnotatePage() {
                     {!task?.image ? (
                         <div className="absolute inset-0 flex flex-col items-center justify-center m-8 border border-primary/20 rounded-lg bg-primary/5">
                             <span className="material-symbols-outlined text-[48px] text-primary/30 mb-4">desktop_windows</span>
-                            <h3 className="text-base font-bold text-slate-100 mb-1 font-mono uppercase tracking-widest">Matrix Offline</h3>
-                            <p className="text-slate-400 text-center max-w-sm text-sm">Ingest media or load a chunk to initialize the annotation canvas.</p>
+                            <h3 className="text-base font-bold text-slate-100 mb-1 font-mono uppercase tracking-widest">No image selected</h3>
+                            <p className="text-slate-400 text-center max-w-sm text-sm">Upload images or load the next image to start annotating.</p>
                         </div>
                     ) : (
                         <div className="w-full h-full flex items-center justify-center overflow-hidden" style={{ cursor: "crosshair" }}>

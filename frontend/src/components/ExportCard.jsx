@@ -43,7 +43,7 @@ export const ExportCard = React.memo(({ job }) => {
                 {job.download_url ? (
                     <Button asChild className="w-full sm:w-48 h-10 font-mono tracking-widest text-[10px] uppercase gap-2 bg-primary text-background-dark hover:bg-primary/80 border-transparent transition-colors duration-150 font-bold">
                         <a href={job.download_url} target="_blank" rel="noreferrer" className="flex items-center justify-center">
-                            <span className="material-symbols-outlined text-[16px]">download</span> Fetch Artifact
+                            <span className="material-symbols-outlined text-[16px]">download</span> Download
                         </a>
                     </Button>
                 ) : (

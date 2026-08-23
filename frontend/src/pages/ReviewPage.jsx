@@ -5,8 +5,7 @@ import { ReviewAnnotationCard } from "../components/ReviewAnnotationCard";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 
-// ⚡ Bolt Optimization: Extracted TaskListItem and wrapped in React.memo to prevent
-// re-rendering the entire task stream list when the selectedTaskId changes.
+// Memoized per task so selecting one does not re-render the whole queue list.
 const TaskListItem = React.memo(({ task, isSelected, onSelect }) => {
     return (
         <button

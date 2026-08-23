@@ -47,7 +47,7 @@ export class ErrorBoundary extends Component {
 
                 <Button onClick={this.handleRetry} className="gap-2 font-mono text-[10px] tracking-widest uppercase font-bold">
                     <span className="material-symbols-outlined text-[14px]">sync</span>
-                    Reboot Component
+                    Try again
                 </Button>
             </div>
         );

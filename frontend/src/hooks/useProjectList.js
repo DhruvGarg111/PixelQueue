@@ -6,7 +6,6 @@ import { getErrorMessage } from "../utils/error";
 /**
  * Manages the project list: loading, creating, and deleting projects.
  */
-// ⚡ Bolt Optimization: Stabilized callbacks (load, onCreate, onDelete) with useCallback to prevent unnecessary re-renders of memoized child components (like ProjectCard) when useProjectList state changes.
 export const useProjectList = () => {
     const setMe = useAuthStore((s) => s.setMe);
 

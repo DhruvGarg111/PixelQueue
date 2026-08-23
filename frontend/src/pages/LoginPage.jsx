@@ -21,7 +21,7 @@ const ACCESS_PANELS = [
     {
         label: "Live workstreams",
         value: "Annotate, review, export",
-        detail: "One control plane for image intake, revisioned QA, and dataset delivery.",
+        detail: "Annotate, review, and export datasets with your team.",
     },
 ];
 
@@ -100,8 +100,8 @@ export function LoginPage({ mode = "login" }) {
 
     const isRegister = mode === "register";
     const eyebrow = isRegister ? "Open the command center" : "Return to the command center";
-    const title = isRegister ? "Register a new operator account" : "Sign in to the PixelQueue control plane";
-    const actionLabel = isRegister ? "Create Workspace Access" : "Authenticate Session";
+    const title = isRegister ? "Create your account" : "Sign in to PixelQueue";
+    const actionLabel = isRegister ? "Create account" : "Sign in";
     const switchHref = isRegister ? "/login" : "/register";
     const switchLabel = isRegister ? "Already have access?" : "Need an account?";
     const switchCta = isRegister ? "Sign in" : "Register";
@@ -292,9 +292,9 @@ export function LoginPage({ mode = "login" }) {
                                     disabled={loading}
                                     variant="default"
                                     type="submit"
-                                    className="h-12 rounded-xl text-[11px] font-mono uppercase tracking-[0.3em]"
+                                    className="h-12 w-full rounded-xl text-[11px] font-mono uppercase tracking-[0.3em]"
                                 >
-                                    {loading ? "Synchronizing..." : actionLabel}
+                                    {loading ? (isRegister ? "Creating account..." : "Signing in...") : actionLabel}
                                 </Button>
                                 <Button
                                     type="button"

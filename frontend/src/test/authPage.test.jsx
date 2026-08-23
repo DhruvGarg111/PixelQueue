@@ -37,7 +37,7 @@ describe("LoginPage", () => {
     it("validates registration fields before submit", async () => {
         renderPage("register");
 
-        fireEvent.click(screen.getByRole("button", { name: /create workspace access/i }));
+        fireEvent.click(screen.getByRole("button", { name: /create account/i }));
 
         expect(await screen.findByText(/full name is required/i)).toBeInTheDocument();
         expect(register).not.toHaveBeenCalled();
@@ -46,7 +46,7 @@ describe("LoginPage", () => {
     it("renders login mode without registration-only fields", () => {
         renderPage("login");
 
-        expect(screen.getByRole("button", { name: /authenticate session/i })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
         expect(screen.queryByLabelText(/full name/i)).not.toBeInTheDocument();
         expect(screen.getAllByText(/return to the command center/i).length).toBeGreaterThan(0);
     });

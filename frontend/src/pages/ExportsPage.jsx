@@ -58,7 +58,7 @@ export function ExportsPage() {
                     </div>
 
                     <div className="p-5 rounded-lg border border-primary/20 bg-background-dark/80">
-                        <h2 className="text-sm font-bold text-primary/70 font-mono uppercase tracking-wider mb-2">Trigger Pipeline</h2>
+                        <h2 className="text-sm font-bold text-primary/70 font-mono uppercase tracking-wider mb-2">Create export</h2>
                         <p className="text-xs text-slate-400 mb-5 border-b border-primary/20 pb-5">Package approved annotations into consumable datasets.</p>
                         <div className="space-y-3">
                             <Button disabled={busy} onClick={() => trigger("coco")} variant="outline" className="w-full justify-start h-10 text-[10px] font-mono tracking-widest uppercase font-bold text-primary border-primary/30 hover:bg-primary/10 gap-3">
@@ -75,7 +75,7 @@ export function ExportsPage() {
                 <div className="flex-1 flex flex-col min-h-[500px]">
                     <div className="flex justify-between items-center pb-4 border-b border-primary/20 mb-6">
                         <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2 font-display">
-                            <span className="material-symbols-outlined text-primary text-[24px]">download</span> Pipeline Artifacts
+                            <span className="material-symbols-outlined text-primary text-[24px]">download</span> Export history
                         </h2>
                         <Button variant="outline" onClick={load} disabled={busy} size="sm" className="text-[10px] uppercase tracking-widest font-mono font-bold text-primary border-primary/30 hover:bg-primary/10 flex items-center gap-2 h-8">
                             <span className={`material-symbols-outlined text-[16px] ${busy ? "animate-spin" : ""}`}>sync</span> Sync Status
