@@ -92,8 +92,8 @@ sequenceDiagram
 1. **Trigger**: Clicking "Auto-Label" sends a POST request. The API immediately inserts a job record, dispatches a task to `redis`, and returns a `202 Accepted` status with a `job_id` so the client UI does not hang.
 2. **Task Ingestion**: A `worker` dequeues the task and transitions the job state to `running`.
 3. **Data Retrieval**: The worker downloads the source image from `minio` in-memory.
-4. **Inference Request**: The worker base64 encodes the file bytes and posts it to the internal `/infer/auto-label` endpoint hosted on the isolated `ml-service` container.
-5. **DB Update**: The worker deletes any previous auto-label mocks, bulk-inserts the predictions as JSONB boundaries (`geometry_jsonb`), increments the revision counter, and sets the task's state to complete.
+4. **Inference**: The worker decodes the image bytes (under the same safety limits used at upload) and runs the configured ML provider in-process — Ultralytics YOLO when available, with an explicit OpenCV contour fallback that is recorded as such.
+5. **DB Update**: The worker applies the predictions through the shared annotation service: a complete new revision of annotation rows is inserted (`geometry_jsonb`), the revision counter increments, the task moves to `in_review`, and the job is marked completed with the provider, model version, prediction count, and timing recorded.
 6. **Real-time Notify**: The worker invokes `publish_project_event` which writes to the SSE queue. The SSE connection transmits an `auto_label_completed` message. The client receives the payload and instructs the Konva stage to fetch and render the new polygons.
 
 ---

@@ -56,8 +56,9 @@ class Settings(BaseSettings):
     google_redirect_uri: str = ""
     frontend_url: str = "http://localhost:5173"
 
-    ml_service_url: str = "http://ml-service:8002"
     default_auto_label_provider: str = "yolo_seg"
+    auto_label_fallback: bool = True
+    auto_label_max_predictions: int = 12
 
     celery_broker_url: str = "redis://redis:6379/0"
     celery_result_backend: str = "redis://redis:6379/1"

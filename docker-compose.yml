@@ -62,22 +62,6 @@ services:
     networks:
       - annotation_net
 
-  ml-service:
-    build:
-      context: ./ml-service
-    restart: unless-stopped
-    environment:
-      DEFAULT_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
-    ports:
-      - "${ML_SERVICE_PORT:-8002}:8002"
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8002/healthz || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 20
-    networks:
-      - annotation_net
-
   api:
     build:
       context: ./api
@@ -89,8 +73,6 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
-      ml-service:
-        condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
@@ -98,8 +80,8 @@ services:
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      ML_SERVICE_URL: ${ML_SERVICE_URL}
       DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
+      AUTO_LABEL_FALLBACK: ${AUTO_LABEL_FALLBACK:-true}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
@@ -147,18 +129,14 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
-      ml-service:
-        condition: service_healthy
-      api:
-        condition: service_healthy
     environment:
       LOG_LEVEL: ${LOG_LEVEL}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      ML_SERVICE_URL: ${ML_SERVICE_URL}
       DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
+      AUTO_LABEL_FALLBACK: ${AUTO_LABEL_FALLBACK:-true}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
@@ -181,7 +159,6 @@ services:
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      ML_SERVICE_URL: ${ML_SERVICE_URL}
       DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}

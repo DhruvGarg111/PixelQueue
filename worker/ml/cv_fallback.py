@@ -11,6 +11,11 @@ def _normalize_point(x: int, y: int, width: int, height: int) -> dict[str, float
 
 
 def run_cv_fallback(image_bgr: np.ndarray, max_predictions: int = 12) -> list[dict[str, Any]]:
+    """Classic computer-vision provider: contour-based segmentation.
+
+    This is an explicit fallback provider and its output must never be
+    labeled as YOLO output; callers record the provider actually used.
+    """
     gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
     edges = cv2.Canny(blur, threshold1=40, threshold2=120)
@@ -57,4 +62,3 @@ def run_cv_fallback(image_bgr: np.ndarray, max_predictions: int = 12) -> list[di
         )
 
     return predictions
-

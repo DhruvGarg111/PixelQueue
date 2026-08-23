@@ -22,7 +22,7 @@ Welcome to the PixelQueue developer and operator documentation. This hub serves 
 - [ADR 002: Celery Task Queue](adr/002-celery-task-queue.md)
 - [ADR 003: SSE over WebSockets](adr/003-sse-over-websocket.md)
 - [ADR 004: MinIO Object Storage](adr/004-minio-object-storage.md)
-- [ADR 005: YOLO Inference Microservice](adr/005-yolo-ml-service.md)
+- [ADR 005: YOLO Inference Microservice (superseded — inference now runs in the worker)](adr/005-yolo-ml-service.md)
 
 ### 4. API Reference (v1)
 *Tailored for internal frontend developers consuming the backend.*
@@ -49,6 +49,6 @@ Welcome to the PixelQueue developer and operator documentation. This hub serves 
 - [Pillow Dependabot Remediation Plan](ops/dependabot-pillow-12-3-remediation-plan.md) - Alert inventory, upgrade steps, deployment checks, and closure criteria.
 
 ### 8. Machine Learning & MLOps
-- [ML Service Reference](ml/ml-service.md) — Ultralytics YOLO segmentation and OpenCV fallback providers.
+- [ML Providers (in-worker inference)](ml/auto-label-pipeline.md) — Ultralytics YOLO segmentation and OpenCV fallback providers.
 - [MLOps Scripts Suite](ml/mlops-scripts.md) — Dataset prep, training runs, map evaluations, and registry scripts.
 - [Auto-Label Pipeline](ml/auto-label-pipeline.md) — Core async pipeline tracing from canvas click to inference and DB sync.

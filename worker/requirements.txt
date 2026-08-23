@@ -2,8 +2,11 @@ celery==5.5.3
 redis==6.4.0
 sqlalchemy==2.0.43
 psycopg2-binary==2.9.10
-requests==2.33.0
 minio==7.2.18
 prometheus-client==0.22.1
 pydantic-settings==2.10.1
 pyyaml==6.0.2
+numpy==2.2.3
+opencv-python-headless==4.12.0.88
+pillow==12.3.0
+ultralytics==8.3.170

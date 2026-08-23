@@ -57,8 +57,7 @@ The following table documents the responsibilities and communication protocols u
 |---|---|---|---|---|---|
 | **Frontend** | `frontend` | `5173` | HTTP (Web browser client) | Public | Renders the annotation canvas, project dashboards, and review queue interface. |
 | **Backend API** | `api` | `8000` | HTTP REST / SSE | Secure cookie-based session | Handles user registrations, project CRUD, uploads processing, and SSE events dispatching. |
-| **ML Service** | `ml-service` | `8002` | HTTP REST | Internal networking | Hosts YOLOv8-segmentation and OpenCV models for zero-latency inference. |
-| **Worker** | `worker` | — | Redis Pub/Sub | Internal | Processes asynchronous Celery tasks (Auto-labeling, Dataset format compilation). |
+| **Worker** | `worker` | — | Redis Pub/Sub | Internal | Processes asynchronous Celery tasks (Auto-labeling via in-process ML providers, Dataset format compilation). |
 | **PostgreSQL** | `postgres` | `5432` | PostgreSQL wire | DB Credentials (`POSTGRES_USER`) | Persists relational entities: users, projects, images, annotations, and system audit logs. |
 | **Redis** | `redis` | `6379` | Redis protocol | Redis connection DSN | Message broker for Celery tasks and event-based queue management. |
 | **MinIO** | `minio` | `9000` / `9001` | S3 API / HTTP | AWS Access & Secret keys | S3-compatible object store hosting original images, segmentation weights, and export archives. |

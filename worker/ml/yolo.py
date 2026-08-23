@@ -10,22 +10,41 @@ def _clip(v: float) -> float:
     return max(0.0, min(1.0, float(v)))
 
 
+# Loaded YOLO models are cached in-process by their immutable identity
+# (checksum of the weights object when an object key is configured,
+# otherwise name + version). Reloading weights per job is expensive.
+_yolo_models: dict[str, Any] = {}
+
+
+def _cache_key(model_name: str, weights_path: str | None, checksum: str | None) -> str:
+    if checksum:
+        return f"yolo:{checksum}"
+    return f"yolo:{model_name}"
+
+
 def run_yolo_segmentation(
     image_bgr: np.ndarray,
     model_name: str = "yolov8n-seg.pt",
     max_predictions: int = 12,
+    weights_path: str | None = None,
+    weights_checksum: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Best-effort YOLO segmentation provider.
+    """YOLO instance-segmentation provider running entirely in-process.
 
-    If ultralytics is unavailable or model loading fails, the caller should fallback.
+    Raises RuntimeError when ultralytics is unavailable or the model
+    cannot be loaded; the caller decides whether to fall back.
     """
-
     try:
         from ultralytics import YOLO  # type: ignore
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("ultralytics not installed") from exc
 
-    model = YOLO(model_name)
+    key = _cache_key(model_name, weights_path, weights_checksum)
+    model = _yolo_models.get(key)
+    if model is None:
+        model = YOLO(weights_path or model_name)
+        _yolo_models[key] = model
+
     rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
     results = model.predict(rgb, verbose=False)
     if not results:
@@ -59,4 +78,3 @@ def run_yolo_segmentation(
                 break
 
     return predictions
-

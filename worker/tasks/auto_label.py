@@ -1,30 +1,24 @@
-"""Celery task: AI auto-label an image via the ML service.
+"""Celery task: AI auto-label an image via in-process inference.
 
-The write side goes through the shared annotation service
-(apply_auto_label_revision) so automatic results follow the same
-revision, history, task-transition, and stale-result rules as manual
-saves. The ML HTTP hop is removed in a later phase (in-worker inference).
+Decoding, model resolution, and inference all run inside the worker;
+the standalone ML HTTP service is gone. The write side goes through
+the shared annotation service (apply_auto_label_revision) with the
+same revision, history, task-transition, and stale-result rules as
+manual saves.
 """
 
 from __future__ import annotations
 
-import base64
 from datetime import datetime, timezone
-
-import requests
-from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.models import (
-    AutoLabelJob,
-    Image,
-    JobStatus,
-)
+from app.models import AutoLabelJob, Image, JobStatus, MLModel
 from app.services.annotations import apply_auto_label_revision
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
 from app.services.minio_client import get_object_bytes
+from worker.ml.inference import InferenceError, decode_image_bgr, run_inference
 
 settings = get_settings()
 
@@ -56,31 +50,42 @@ def auto_label_image(job_id: str) -> None:
             if not image:
                 raise RuntimeError("image_not_found")
 
-            payload = {
-                "image_base64": base64.b64encode(get_object_bytes(image.object_key)).decode("utf-8"),
-                "provider": settings.default_auto_label_provider,
-            }
-            if job.model_id:
-                model = db.execute(
-                    text("SELECT provider, name, version FROM ml_models WHERE id = :id"),
-                    {"id": str(job.model_id)},
-                ).first()
-                if model:
-                    payload["provider"] = model.provider
-                    payload["model_name"] = model.name
-                    payload["model_version"] = model.version
+            payload = get_object_bytes(image.object_key)
+            image_bgr, _metadata = decode_image_bgr(payload)
 
-            response = requests.post(
-                f"{settings.ml_service_url}/infer/auto-label", json=payload, timeout=60
+            # Resolve the exact model attached to the job; fall back to
+            # the configured default when no model is selected.
+            model = db.get(MLModel, job.model_id) if job.model_id else None
+            if model:
+                provider = model.provider
+                model_name = model.name or "yolov8n-seg.pt"
+                model_version = model.version
+                model_object_key = model.object_key
+            else:
+                provider = settings.default_auto_label_provider
+                model_name = "yolov8n-seg.pt" if provider == "yolo_seg" else ""
+                model_version = None
+                model_object_key = None
+
+            result = run_inference(
+                image_bgr,
+                provider=provider,
+                model_name=model_name,
+                model_version=model_version,
+                model_object_key=model_object_key,
+                max_predictions=settings.auto_label_max_predictions,
+                allow_fallback=settings.auto_label_fallback,
             )
-            response.raise_for_status()
-            result = response.json()
-            predictions = result.get("predictions", [])
 
-            job, applied = apply_auto_label_revision(db, job=job, items=predictions)
+            job, applied = apply_auto_label_revision(db, job=job, items=result.predictions)
             job.result_jsonb = {
                 **job.result_jsonb,
-                "provider": result.get("provider"),
+                "provider": result.provider,
+                "requested_provider": result.requested_provider,
+                "model_version": result.model_version,
+                "fallback_used": result.fallback_used,
+                "duration_ms": result.duration_ms,
+                "prediction_count": len(result.predictions),
             }
             db.commit()
 
@@ -100,13 +105,16 @@ def auto_label_image(job_id: str) -> None:
             job = db.get(AutoLabelJob, job_id)
             if job:
                 job.status = JobStatus.failed
-                job.error_text = str(exc)
+                if isinstance(exc, InferenceError):
+                    job.error_text = str(exc)
+                else:
+                    job.error_text = f"auto-label failed: {exc}"
                 job.finished_at = _now()
                 db.commit()
                 publish_project_event(
                     job.project_id,
                     "auto_label_failed",
-                    {"job_id": str(job.id), "error": str(exc)},
+                    {"job_id": str(job.id), "error": job.error_text},
                 )
             JOB_TOTAL.labels("auto_label", "failed").inc()
             raise
