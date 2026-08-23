@@ -63,6 +63,7 @@ def _image_response(image: Image) -> ImageResponse:
         id=image.id,
         project_id=image.project_id,
         object_key=image.object_key,
+        original_filename=image.original_filename,
         width=image.width,
         height=image.height,
         checksum=image.checksum,

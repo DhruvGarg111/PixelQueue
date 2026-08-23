@@ -2,19 +2,9 @@ import { useState } from "react";
 import { commitUpload, presignUpload } from "../api";
 import { getErrorMessage } from "../utils/error";
 
-const getImageDimensions = async (file) => {
-    const bitmap = await createImageBitmap(file);
-    try {
-        return { width: bitmap.width, height: bitmap.height };
-    } finally {
-        bitmap.close?.();
-    }
-};
-
 const normalizeUploadError = (error) => getErrorMessage(error, "Upload failed");
 
 const stateLabels = {
-    reading: "Reading",
     uploading: "Uploading...",
     committing: "Validating...",
     completed: "Uploaded",
@@ -23,8 +13,10 @@ const stateLabels = {
 
 /**
  * Handles single and batch image uploads with presigned S3 URLs.
- * Tracks one progress row per file (reading -> uploading -> validating
- * -> uploaded/failed) and keeps processing later files when one fails.
+ * Tracks one progress row per file (uploading -> validating -> uploaded/
+ * failed) and keeps processing later files when one fails. Dimensions
+ * are derived server-side during commit validation, so the client does
+ * not send authoritative geometry.
  */
 export const useImageUpload = (projectId, { onComplete } = {}) => {
     const [uploads, setUploads] = useState([]);
@@ -49,7 +41,7 @@ export const useImageUpload = (projectId, { onComplete } = {}) => {
         const rows = files.map((file) => ({
             id: crypto.randomUUID(),
             name: file.name,
-            state: "reading",
+            state: "uploading",
             message: null,
         }));
         setUploads(rows);
@@ -66,9 +58,6 @@ export const useImageUpload = (projectId, { onComplete } = {}) => {
                 const contentType = file.type || "image/png";
 
                 try {
-                    const dims = await getImageDimensions(file);
-                    updateFile(row.id, { state: "uploading" });
-
                     const presigned = await presignUpload(projectId, file.name, contentType);
 
                     const putRes = await fetch(presigned.upload_url, {
@@ -81,8 +70,7 @@ export const useImageUpload = (projectId, { onComplete } = {}) => {
                     updateFile(row.id, { state: "committing" });
                     await commitUpload(projectId, {
                         object_key: presigned.object_key,
-                        width: dims.width,
-                        height: dims.height,
+                        original_filename: file.name,
                     });
 
                     updateFile(row.id, { state: "completed" });

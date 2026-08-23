@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 import re
@@ -5,6 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from minio.error import S3Error
 
@@ -21,7 +23,8 @@ from app.schemas.image import (
 )
 from app.services.audit import write_audit_log
 from app.services.events import publish_project_event
-from app.services.minio_client import presign_get, presign_put, stat_object
+from app.services.image_validation import ImageValidationError, decode_image_metadata
+from app.services.minio_client import get_object_bytes, presign_get, presign_put, stat_object
 
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["images"])
@@ -34,10 +37,29 @@ ALLOWED_IMAGE_CONTENT_TYPES = {
 }
 
 
-def _sanitize_file_name(file_name: str) -> str:
+def _safe_display_name(file_name: str | None) -> str | None:
+    """Untrusted display metadata only; never part of a storage path."""
+    if not file_name:
+        return None
     leaf = Path(file_name).name
     cleaned = SAFE_FILE_CHARS.sub("_", leaf)
-    return cleaned[:128] if cleaned else "upload.bin"
+    return cleaned[:128] or None
+
+
+def _image_response(image: Image) -> ImageResponse:
+    return ImageResponse(
+        id=image.id,
+        project_id=image.project_id,
+        object_key=image.object_key,
+        original_filename=image.original_filename,
+        width=image.width,
+        height=image.height,
+        checksum=image.checksum,
+        annotation_revision=image.annotation_revision,
+        uploaded_by=image.uploaded_by,
+        created_at=image.created_at,
+        download_url=presign_get(image.object_key),
+    )
 
 
 @router.post("/images/presign-upload", response_model=PresignUploadResponse)
@@ -54,9 +76,9 @@ def presign_upload(
     if ALLOWED_IMAGE_CONTENT_TYPES and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="unsupported image content type")
 
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    safe_name = _sanitize_file_name(payload.file_name)
-    object_key = f"projects/{project_id}/images/{ts}-{current_user.id}-{safe_name}"
+    # The object key is a server-side UUID; the user-supplied filename is
+    # never part of a trusted storage path.
+    object_key = f"projects/{project_id}/images/{uuid4()}"
     url = presign_put(object_key, content_type)
     return PresignUploadResponse(object_key=object_key, upload_url=url, expires_in=settings.minio_presign_expiry_seconds)
 
@@ -73,28 +95,43 @@ def commit_upload(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid object key")
     if not payload.object_key.startswith(f"projects/{project_id}/images/"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid project object key")
+
+    # Idempotent commits: an already-committed object returns the existing
+    # image (and its task) instead of creating a second one.
+    existing = db.query(Image).filter(Image.object_key == payload.object_key).one_or_none()
+    if existing:
+        return _image_response(existing)
+
     try:
         obj_stat = stat_object(payload.object_key)
     except S3Error as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="object not found in storage") from exc
 
-    content_type = (obj_stat.content_type or "").lower().strip()
-    if not content_type.startswith("image/"):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="object is not an image")
-    if ALLOWED_IMAGE_CONTENT_TYPES and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="unsupported image content type")
     if int(obj_stat.size) > int(settings.max_image_bytes):
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="image exceeds max upload size")
 
-    # ⚡ Bolt Optimization: Manually generating uuid.uuid4() upfront during ORM model initialization prevents immediate database roundtrips and allows SQLAlchemy to optimize transaction commits and batch inserts.
+    try:
+        object_bytes = get_object_bytes(payload.object_key)
+    except S3Error as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="object not found in storage") from exc
+
+    # Content is validated from bytes, not from client or object metadata.
+    try:
+        metadata = decode_image_metadata(object_bytes)
+    except ImageValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    checksum = hashlib.sha256(object_bytes).hexdigest()
+
     image_id = uuid4()
     image = Image(
         id=image_id,
         project_id=project_id,
         object_key=payload.object_key,
-        width=payload.width,
-        height=payload.height,
-        checksum=payload.checksum,
+        original_filename=_safe_display_name(payload.original_filename),
+        width=metadata["width"],
+        height=metadata["height"],
+        checksum=checksum,
         uploaded_by=current_user.id,
     )
     db.add(image)
@@ -116,24 +153,23 @@ def commit_upload(
         entity_type="image",
         entity_id=image_id,
         action="image_committed",
-        payload={"object_key": payload.object_key, "task_id": str(task_id)},
+        payload={"object_key": payload.object_key, "task_id": str(task_id),
+                 "width": metadata["width"], "height": metadata["height"]},
     )
-    db.commit()
+
+    try:
+        db.commit()
+    except IntegrityError:
+        # A concurrent commit won the race on the unique object key.
+        db.rollback()
+        concurrent = db.query(Image).filter(Image.object_key == payload.object_key).one_or_none()
+        if concurrent:
+            return _image_response(concurrent)
+        raise
     db.refresh(image)
     publish_project_event(project_id, "image_committed", {"image_id": str(image.id), "task_id": str(task.id)})
 
-    return ImageResponse(
-        id=image.id,
-        project_id=image.project_id,
-        object_key=image.object_key,
-        width=image.width,
-        height=image.height,
-        checksum=image.checksum,
-        annotation_revision=image.annotation_revision,
-        uploaded_by=image.uploaded_by,
-        created_at=image.created_at,
-        download_url=presign_get(image.object_key),
-    )
+    return _image_response(image)
 
 
 @router.get("/tasks/next", response_model=TaskResponse)
@@ -178,18 +214,7 @@ def next_task(
         assigned_to=task.assigned_to,
         created_at=task.created_at,
         updated_at=task.updated_at,
-        image=ImageResponse(
-            id=image.id,
-            project_id=image.project_id,
-            object_key=image.object_key,
-            width=image.width,
-            height=image.height,
-            checksum=image.checksum,
-            annotation_revision=image.annotation_revision,
-            uploaded_by=image.uploaded_by,
-            created_at=image.created_at,
-            download_url=presign_get(image.object_key),
-        ),
+        image=_image_response(image),
     )
 
 
@@ -204,15 +229,4 @@ def get_image(
     image = db.get(Image, image_id)
     if not image or image.project_id != project_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="image not found")
-    return ImageResponse(
-        id=image.id,
-        project_id=image.project_id,
-        object_key=image.object_key,
-        width=image.width,
-        height=image.height,
-        checksum=image.checksum,
-        annotation_revision=image.annotation_revision,
-        uploaded_by=image.uploaded_by,
-        created_at=image.created_at,
-        download_url=presign_get(image.object_key),
-    )
+    return _image_response(image)
