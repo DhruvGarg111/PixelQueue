@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { API_URL } from "../api/client";
 import { createExport, listExports } from "../api";
 import { getErrorMessage } from "../utils/error";
+import { useProjectEvents } from "./useProjectEvents";
 
 /**
  * Manages the exports list: loading, SSE refresh, slow polling as a
@@ -26,26 +26,15 @@ export const useExportsList = (projectId) => {
         load().catch((err) => setStatus(getErrorMessage(err, "Failed loading exports")));
     }, [load]);
 
-    // Refresh on export lifecycle events; the authoritative state is re-fetched.
-    useEffect(() => {
-        if (!projectId) return undefined;
-        const source = new EventSource(
-            `${API_URL}/api/v1/events/stream?project_id=${encodeURIComponent(projectId)}`,
-            { withCredentials: true },
-        );
-        const onExportEvent = () => {
+    // Refresh on export lifecycle events from the shared project stream;
+    // the authoritative state is re-fetched after each event.
+    const handleExportEvent = useCallback((body) => {
+        if (body.event === "export_queued" || body.event === "export_completed" || body.event === "export_failed") {
             load().catch(() => {});
-        };
-        source.addEventListener("export_queued", onExportEvent);
-        source.addEventListener("export_completed", onExportEvent);
-        source.addEventListener("export_failed", onExportEvent);
-        return () => {
-            source.removeEventListener("export_queued", onExportEvent);
-            source.removeEventListener("export_completed", onExportEvent);
-            source.removeEventListener("export_failed", onExportEvent);
-            source.close();
-        };
-    }, [load, projectId]);
+        }
+    }, [load]);
+
+    useProjectEvents(projectId, { onEvent: handleExportEvent });
 
     // Slow polling remains only while jobs are active (SSE fallback).
     useEffect(() => {

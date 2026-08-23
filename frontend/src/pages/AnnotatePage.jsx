@@ -39,8 +39,8 @@ export function AnnotatePage() {
     const autoCount = annotations.filter((item) => item.source !== "manual").length;
 
     const {
-        task, revision, saveState, saveError, autoLabelState,
-        handleLoadNext, loadNext, onAutoLabel,
+        task, revision, saveState, saveError, conflictRevision, autoLabelState,
+        handleLoadNext, loadNext, onAutoLabel, reloadFromServer, replaceLocal,
     } = useAnnotationTask(projectId);
 
     const { uploads, summary, uploading, stateLabels, onUpload } = useImageUpload(projectId, {
@@ -132,6 +132,28 @@ export function AnnotatePage() {
                     </button>
                 </div>
             </div>
+
+            {saveState === "conflict" && (
+                <div className="z-10 flex flex-wrap items-center justify-between gap-3 border-b border-amber-400/30 bg-amber-400/10 px-4 py-2">
+                    <p className="text-xs text-amber-300">
+                        Your unsaved changes conflict with newer changes on the server (revision {conflictRevision}). Your local draft is kept until you choose.
+                    </p>
+                    <div className="flex shrink-0 gap-2">
+                        <Button size="sm" variant="outline" onClick={() => reloadFromServer()}>
+                            Reload
+                        </Button>
+                        <Button size="sm" variant="default" onClick={() => replaceLocal()}>
+                            Replace
+                        </Button>
+                    </div>
+                </div>
+            )}
+
+            {saveState === "error" && saveError && (
+                <div className="z-10 border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300">
+                    Save failed: {saveError.message}. Your changes are still here; they will retry on the next edit.
+                </div>
+            )}
 
             {uploads.length > 0 && (
                 <div className="z-10 flex max-h-44 flex-col gap-1 overflow-y-auto border-b border-primary/20 bg-background-dark/95 px-4 py-2 custom-scrollbar">

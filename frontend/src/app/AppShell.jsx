@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, Outlet, useNavigate } from "react-router-dom";
+import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
 import { logout as logoutRequest } from "../api";
 import { useAuthStore } from "../store/authStore";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { ProjectNavigation } from "./ProjectNavigation";
+import { useProjectEvents } from "../hooks/useProjectEvents";
 
 /**
  * One authenticated application shell: shared header with the single
  * navigation system and the single logout entry point (account menu).
- * Pages render through the Outlet below the header.
+ * Pages render through the Outlet below the header. The shell owns the
+ * base project-scoped SSE connection while a project is open.
  */
 export function AppShell() {
     const me = useAuthStore((s) => s.me);
     const clearAuth = useAuthStore((s) => s.clear);
     const navigate = useNavigate();
+    const { projectId } = useParams();
     const [accountOpen, setAccountOpen] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
     const menuRef = useRef(null);
+
+    useProjectEvents(projectId);
 
     useEffect(() => {
         if (!accountOpen) {
