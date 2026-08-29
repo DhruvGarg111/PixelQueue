@@ -16,7 +16,8 @@ from app.schemas.project import (
     ProjectResponse,
 )
 from app.services.audit import write_audit_log
-from app.services.minio_client import presign_get
+from app.core.config import get_settings
+from app.storage import get_storage_backend
 
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -279,7 +280,12 @@ def list_tasks(
                     annotation_revision=image.annotation_revision,
                     uploaded_by=image.uploaded_by,
                     created_at=image.created_at,
-                    download_url=presign_get(image.object_key),
+                    download_url=get_storage_backend()
+                    .create_download_target(
+                        object_key=image.object_key,
+                        expires_in=get_settings().minio_presign_expiry_seconds,
+                    )
+                    .url,
                 )
                 if index < image_limit
                 else None

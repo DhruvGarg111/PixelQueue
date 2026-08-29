@@ -82,6 +82,7 @@ packages = [
     "app.models",
     "app.schemas",
     "app.services",
+    "app.storage",
     "app.web",
     "worker",
     "worker.converters",
@@ -100,6 +101,7 @@ app = "api/app"
 "app.models" = "api/app/models"
 "app.schemas" = "api/app/schemas"
 "app.services" = "api/app/services"
+"app.storage" = "api/app/storage"
 "app.web" = "api/app/web"
 worker = "worker"
 "worker.converters" = "worker/converters"

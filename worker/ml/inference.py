@@ -20,7 +20,8 @@ import numpy as np
 from PIL import Image
 
 from app.services.image_validation import ImageValidationError, decode_image_metadata
-from app.services.minio_client import get_object_bytes, stat_object
+from app.storage import StorageStat, get_storage_backend
+from app.storage.port import read_bytes as _read_object_bytes
 from worker.ml.cv_fallback import run_cv_fallback
 from worker.ml.yolo import run_yolo_segmentation
 
@@ -43,13 +44,13 @@ _weights_dir = os.environ.get("ML_WEIGHTS_DIR") or tempfile.gettempdir()
 _weight_paths: dict[str, dict[str, Any]] = {}
 
 
-def _object_signature(obj_stat: Any) -> tuple[str, int, str, str]:
+def _object_signature(obj_stat: StorageStat) -> tuple[str, int, str, str]:
     """Return the cheap storage identity used to avoid re-downloading weights."""
     return (
-        str(getattr(obj_stat, "etag", "") or ""),
-        int(getattr(obj_stat, "size", 0) or 0),
-        str(getattr(obj_stat, "version_id", "") or ""),
-        str(getattr(obj_stat, "last_modified", "") or ""),
+        str(obj_stat.etag or ""),
+        int(obj_stat.size or 0),
+        str(obj_stat.version_id or ""),
+        str(obj_stat.last_modified or ""),
     )
 
 
@@ -90,7 +91,7 @@ def resolve_weights(model_name: str, model_version: str | None, object_key: str 
     if not object_key:
         return {"weights_path": None, "weights_checksum": None, "identity": f"yolo:{model_name}:{model_version or ''}"}
 
-    signature = _object_signature(stat_object(object_key))
+    signature = _object_signature(get_storage_backend().stat(object_key))
     cached = _weight_paths.get(object_key)
     if cached and cached["signature"] == signature and os.path.exists(cached["weights_path"]):
         return {
@@ -99,7 +100,7 @@ def resolve_weights(model_name: str, model_version: str | None, object_key: str 
             "identity": cached["identity"],
         }
 
-    payload = get_object_bytes(object_key)
+    payload = _read_object_bytes(get_storage_backend(), object_key)
     checksum = hashlib.sha256(payload).hexdigest()
     identity = f"yolo:{checksum}"
     path = os.path.join(_weights_dir, f"pq-model-{checksum}.pt")

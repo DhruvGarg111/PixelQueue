@@ -95,11 +95,15 @@ def test_list_tasks_only_signs_requested_image_previews(monkeypatch):
     rows = [_task_image(project_id, index) for index in range(3)]
     signed = []
     monkeypatch.setattr(projects, "require_project_role", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        projects,
-        "presign_get",
-        lambda object_key: signed.append(object_key) or f"https://images.test/{object_key}",
-    )
+
+    class _PreviewBackend:
+        def create_download_target(self, *, object_key, expires_in):
+            from app.storage.port import DownloadTarget
+
+            signed.append(object_key)
+            return DownloadTarget(url=f"https://images.test/{object_key}", expires_in=expires_in)
+
+    monkeypatch.setattr(projects, "get_storage_backend", lambda: _PreviewBackend())
 
     response = projects.list_tasks(
         project_id,

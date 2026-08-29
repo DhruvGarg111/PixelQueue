@@ -13,11 +13,11 @@ implementation.
 
 from datetime import datetime, timezone
 
-from minio.error import S3Error
 from sqlalchemy.exc import OperationalError
 from urllib3.exceptions import HTTPError
 
 from app.models import JobStatus
+from app.storage.port import StorageTransientError
 
 
 class TransientJobError(Exception):
@@ -56,10 +56,11 @@ def fail_job(job, exc: Exception) -> None:
 def is_transient_dependency_error(exc: Exception) -> bool:
     """Return whether a dependency failure is safe to retry.
 
-    MinIO transport failures surface as urllib3 errors, while object-store
-    responses use S3Error. Database connection failures use OperationalError.
+    Object-store transport failures surface as urllib3 errors, storage
+    adapter failures as StorageTransientError, and database connection
+    failures as OperationalError.
     """
-    return isinstance(exc, (S3Error, OperationalError, HTTPError))
+    return isinstance(exc, (StorageTransientError, OperationalError, HTTPError))
 
 
 def retry_or_fail(job, exc: Exception, *, max_attempts: int = MAX_JOB_ATTEMPTS) -> bool:

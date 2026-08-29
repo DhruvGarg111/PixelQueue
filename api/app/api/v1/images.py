@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from minio.error import S3Error
 
 from app.api.deps import get_current_user, require_project_role
 from app.core.config import get_settings
@@ -23,7 +22,8 @@ from app.schemas.image import (
 from app.services.audit import write_audit_log
 from app.services.events import publish_project_event
 from app.services.image_validation import ImageValidationError, decode_image_metadata
-from app.services.minio_client import get_object_bytes, presign_get, presign_put, stat_object
+from app.storage import StorageObjectNotFoundError, StorageTransientError, get_storage_backend
+from app.storage.port import read_bytes
 
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["images"])
@@ -57,7 +57,9 @@ def _image_response(image: Image) -> ImageResponse:
         annotation_revision=image.annotation_revision,
         uploaded_by=image.uploaded_by,
         created_at=image.created_at,
-        download_url=presign_get(image.object_key),
+        download_url=get_storage_backend()
+        .create_download_target(object_key=image.object_key, expires_in=settings.minio_presign_expiry_seconds)
+        .url,
     )
 
 
@@ -78,8 +80,16 @@ def presign_upload(
     # The object key is a server-side UUID; the user-supplied filename is
     # never part of a trusted storage path.
     object_key = f"projects/{project_id}/images/{uuid4()}"
-    url = presign_put(object_key, content_type)
-    return PresignUploadResponse(object_key=object_key, upload_url=url, expires_in=settings.minio_presign_expiry_seconds)
+    target = get_storage_backend().create_upload_target(
+        object_key=object_key,
+        content_type=content_type,
+        expires_in=settings.minio_presign_expiry_seconds,
+    )
+    return PresignUploadResponse(
+        object_key=object_key,
+        upload_url=target.url,
+        expires_in=target.expires_in,
+    )
 
 
 @router.post("/images/commit-upload", response_model=ImageResponse, status_code=status.HTTP_201_CREATED)
@@ -102,17 +112,21 @@ def commit_upload(
         return _image_response(existing)
 
     try:
-        obj_stat = stat_object(payload.object_key)
-    except S3Error as exc:
+        obj_stat = get_storage_backend().stat(payload.object_key)
+    except StorageObjectNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="object not found in storage") from exc
+    except StorageTransientError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="storage temporarily unavailable") from exc
 
     if int(obj_stat.size) > int(settings.max_image_bytes):
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="image exceeds max upload size")
 
     try:
-        object_bytes = get_object_bytes(payload.object_key)
-    except S3Error as exc:
+        object_bytes = read_bytes(get_storage_backend(), payload.object_key)
+    except StorageObjectNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="object not found in storage") from exc
+    except StorageTransientError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="storage temporarily unavailable") from exc
 
     # Content is validated from bytes, not from client or object metadata.
     try:

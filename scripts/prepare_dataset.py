@@ -17,7 +17,8 @@ if str(API_ROOT) not in sys.path:
     sys.path.append(str(API_ROOT))
 
 from app.db.session import SessionLocal  # noqa: E402
-from app.services.minio_client import get_object_bytes  # noqa: E402
+from app.storage import get_storage_backend  # noqa: E402
+from app.storage.port import read_bytes  # noqa: E402
 
 
 def _point_to_xy(point: Any) -> tuple[float, float]:
@@ -117,7 +118,7 @@ def main() -> None:
 
             suffix = Path(str(image_row["object_key"])).suffix or ".jpg"
             image_path = image_dir / f"{image_id}{suffix}"
-            image_path.write_bytes(get_object_bytes(str(image_row["object_key"])))
+            image_path.write_bytes(read_bytes(get_storage_backend(), str(image_row["object_key"])))
 
             label_path = label_dir / f"{image_id}.txt"
             yolo_rows: list[str] = []

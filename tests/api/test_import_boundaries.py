@@ -21,7 +21,6 @@ SERVICE_FILES = [
     APP_DIR / "services" / "minio_client.py",
     APP_DIR / "services" / "image_validation.py",
 ]
-
 FORBIDDEN_IN_SERVICES = {
     "app.api",  # route/HTTP layer
     "app.main",
@@ -86,3 +85,27 @@ def test_job_execution_helpers_live_in_app_jobs():
     assert (APP_DIR / "jobs" / "execution.py").exists()
     shim = (REPO_ROOT / "worker" / "execution.py").read_text(encoding="utf-8")
     assert "from app.jobs.execution import" in shim, "worker/execution.py must re-export app.jobs.execution"
+
+
+def test_only_storage_adapters_import_object_store_sdks():
+    """Routes and jobs depend on the port; only the MinIO adapter imports SDKs."""
+    adapter_files = {APP_DIR / "storage" / "minio_backend.py"}
+    checked = [
+        *SERVICE_FILES,
+        APP_DIR / "api" / "v1" / "images.py",
+        APP_DIR / "api" / "v1" / "annotations.py",
+        APP_DIR / "api" / "v1" / "exports.py",
+        APP_DIR / "api" / "v1" / "projects.py",
+        APP_DIR / "api" / "v1" / "health.py",
+        APP_DIR / "main.py",
+        APP_DIR / "jobs" / "execution.py",
+    ]
+    checked += [p for p in (APP_DIR / "storage").glob("*.py")]
+    checked += [p for p in (REPO_ROOT / "worker").rglob("*.py")]
+    checked += [p for p in (REPO_ROOT / "scripts").rglob("*.py")]
+    for path in checked:
+        if not path.exists() or path in adapter_files:
+            continue
+        imported = _imported_modules(path)
+        violations = {m for m in imported if m == "minio" or m.startswith("minio.")}
+        assert not violations, f"{path} imports the object-store SDK directly: {sorted(violations)}"

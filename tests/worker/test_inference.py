@@ -6,7 +6,6 @@ import hashlib
 import io
 import struct
 import zlib
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -23,6 +22,33 @@ except Exception:  # noqa: BLE001
     HAS_ULTRALYTICS = False
 
 from PIL import Image  # noqa: E402
+
+
+class _FakeWeightsBackend:
+    """In-memory storage backend used to exercise weight resolution."""
+
+    def __init__(self):
+        self.state = {"etag": "weights-v1", "payload": b"model-weights"}
+        self.downloads = 0
+
+    def _stat(self, _object_key):
+        from app.storage.port import StorageStat
+
+        return StorageStat(
+            size=len(self.state["payload"]),
+            etag=self.state["etag"],
+            version_id=None,
+            last_modified=None,
+        )
+
+    def stat(self, object_key):
+        return self._stat(object_key)
+
+    def open_read(self, _object_key):
+        import io
+
+        self.downloads += 1
+        return io.BytesIO(self.state["payload"])
 
 
 def _png_bytes(width: int = 64, height: int = 48) -> bytes:
@@ -75,65 +101,54 @@ def test_decode_rejects_oversized_pixels():
         decode_image_bgr(_oversized_png_bomb())
 
 
-def test_resolve_weights_reuses_unchanged_object(monkeypatch, tmp_path):
+@pytest.fixture()
+def fake_weights_backend():
+    """Register an in-memory backend and restore the registry after."""
+    from app.storage import register_storage_backend
+    from app.storage.registry import _BACKENDS, restore_registered_backends
+
+    saved = dict(_BACKENDS)
+    backend = _FakeWeightsBackend()
+    register_storage_backend("minio", backend)
+    yield backend
+    restore_registered_backends(saved)
+
+
+def test_resolve_weights_reuses_unchanged_object(monkeypatch, tmp_path, fake_weights_backend):
     import worker.ml.inference as inference
 
-    downloads = 0
-
-    def get_weights(_object_key):
-        nonlocal downloads
-        downloads += 1
-        return b"model-weights"
+    fake = fake_weights_backend
 
     inference._weight_paths.clear()
     monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
-    monkeypatch.setattr(
-        inference,
-        "stat_object",
-        lambda _object_key: SimpleNamespace(etag="weights-v1", size=13, version_id=None, last_modified=None),
-    )
-    monkeypatch.setattr(inference, "get_object_bytes", get_weights)
 
     first = resolve_weights("model", "v1", "models/model/v1/model.pt")
     second = resolve_weights("model", "v1", "models/model/v1/model.pt")
 
-    assert downloads == 1
+    assert fake.downloads == 1
     assert second == first
     inference._weight_paths.clear()
 
 
-def test_resolve_weights_refreshes_changed_object(monkeypatch, tmp_path):
+def test_resolve_weights_refreshes_changed_object(monkeypatch, tmp_path, fake_weights_backend):
     import worker.ml.inference as inference
 
-    state = {"etag": "weights-v1", "payload": b"model-weights-v1"}
-    downloads = 0
-
-    def get_weights(_object_key):
-        nonlocal downloads
-        downloads += 1
-        return state["payload"]
+    fake = fake_weights_backend
+    fake.state = {"etag": "weights-v1", "payload": b"model-weights-v1"}
 
     inference._weight_paths.clear()
     monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
-    monkeypatch.setattr(
-        inference,
-        "stat_object",
-        lambda _object_key: SimpleNamespace(
-            etag=state["etag"], size=len(state["payload"]), version_id=None, last_modified=None
-        ),
-    )
-    monkeypatch.setattr(inference, "get_object_bytes", get_weights)
 
     first = resolve_weights("model", "v1", "models/model/v1/model.pt")
-    state.update(etag="weights-v2", payload=b"model-weights-v2")
+    fake.state.update(etag="weights-v2", payload=b"model-weights-v2")
     second = resolve_weights("model", "v1", "models/model/v1/model.pt")
 
-    assert downloads == 2
+    assert fake.downloads == 2
     assert second["weights_checksum"] != first["weights_checksum"]
     inference._weight_paths.clear()
 
 
-def test_resolve_weights_replaces_corrupt_cache_file(monkeypatch, tmp_path):
+def test_resolve_weights_replaces_corrupt_cache_file(monkeypatch, tmp_path, fake_weights_backend):
     import worker.ml.inference as inference
 
     payload = b"valid-model-weights"
@@ -141,16 +156,10 @@ def test_resolve_weights_replaces_corrupt_cache_file(monkeypatch, tmp_path):
     cached_path = tmp_path / f"pq-model-{checksum}.pt"
     cached_path.write_bytes(b"partial")
 
+    fake_weights_backend.state = {"etag": "weights-v1", "payload": payload}
+
     inference._weight_paths.clear()
     monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
-    monkeypatch.setattr(
-        inference,
-        "stat_object",
-        lambda _object_key: SimpleNamespace(
-            etag="weights-v1", size=len(payload), version_id=None, last_modified=None
-        ),
-    )
-    monkeypatch.setattr(inference, "get_object_bytes", lambda _object_key: payload)
 
     result = resolve_weights("model", "v1", "models/model/v1/model.pt")
 

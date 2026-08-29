@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import authorization_context, get_current_user, require_project_role
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import (
     AutoLabelJob,
@@ -32,7 +33,7 @@ from app.services.annotations import (
 )
 from app.services.events import publish_project_event
 from app.services.jobs import DispatchFailedError, create_and_dispatch_job
-from app.services.minio_client import presign_get
+from app.storage import get_storage_backend
 
 
 router = APIRouter(tags=["annotations"])
@@ -68,7 +69,9 @@ def _image_response(image: Image) -> ImageResponse:
         annotation_revision=image.annotation_revision,
         uploaded_by=image.uploaded_by,
         created_at=image.created_at,
-        download_url=presign_get(image.object_key),
+        download_url=get_storage_backend()
+        .create_download_target(object_key=image.object_key, expires_in=get_settings().minio_presign_expiry_seconds)
+        .url,
     )
 
 

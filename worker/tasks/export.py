@@ -23,7 +23,7 @@ from app.db.session import SessionLocal
 from app.models import ExportJob
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
-from app.services.minio_client import download_to_file, put_file
+from app.storage import get_storage_backend
 from worker.converters.geometry import geometry_to_coco, geometry_to_yolo_row
 from app.jobs.execution import (
     TransientJobError,
@@ -160,10 +160,16 @@ def export_dataset(export_id: str) -> None:
                 labels_dir.mkdir(parents=True, exist_ok=True)
 
                 # Stream each image to disk instead of loading it into memory.
+                backend = get_storage_backend()
                 for img in image_rows:
                     suffix = Path(img["object_key"]).suffix or ".jpg"
                     destination = images_dir / f"{img['image_id']}{suffix}"
-                    download_to_file(img["object_key"], str(destination))
+                    with backend.open_read(img["object_key"]) as object_stream, destination.open("wb") as fh:
+                        while True:
+                            chunk = object_stream.read(32 * 1024)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
 
                 if export_job.format.value == "coco":
                     coco = _build_coco_json(image_rows, ann_rows, image_by_id, category_map)
@@ -187,7 +193,11 @@ def export_dataset(export_id: str) -> None:
 
                 object_key = f"projects/{export_job.project_id}/exports/{export_job.id}.zip"
                 # Stream the archive from disk rather than reading it whole.
-                put_file(object_key, str(zip_path), content_type="application/zip")
+                get_storage_backend().put_file(
+                    object_key,
+                    str(zip_path),
+                    content_type="application/zip",
+                )
 
             export_job.object_key = object_key
             export_job.summary_jsonb = {

@@ -15,7 +15,7 @@ if str(API_ROOT) not in sys.path:
 
 from app.db.session import SessionLocal  # noqa: E402
 from app.models import MLModel  # noqa: E402
-from app.services.minio_client import put_bytes  # noqa: E402
+from app.storage import get_storage_backend  # noqa: E402
 
 
 def _sanitize_model_name(name: str) -> str:
@@ -41,7 +41,13 @@ def main() -> None:
         raise FileNotFoundError(f"Model artifact missing at {artifact_path}")
 
     object_key = f"models/{_sanitize_model_name(name)}/{version}/model.pt"
-    put_bytes(object_key, artifact_path.read_bytes(), content_type="application/octet-stream")
+    import io
+
+    get_storage_backend().put_stream(
+        object_key,
+        io.BytesIO(artifact_path.read_bytes()),
+        content_type="application/octet-stream",
+    )
 
     db = SessionLocal()
     try:

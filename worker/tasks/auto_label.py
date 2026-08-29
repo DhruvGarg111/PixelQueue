@@ -18,7 +18,8 @@ from app.models import AutoLabelJob, Image, MLModel
 from app.services.annotations import apply_auto_label_revision
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
-from app.services.minio_client import get_object_bytes
+from app.storage import get_storage_backend
+from app.storage.port import read_bytes
 from app.jobs.execution import (
     TransientJobError,
     begin_job,
@@ -60,7 +61,7 @@ def auto_label_image(job_id: str) -> None:
             if not image:
                 raise RuntimeError("image_not_found")
 
-            payload = get_object_bytes(image.object_key)
+            payload = read_bytes(get_storage_backend(), image.object_key)
             image_bgr, _metadata = decode_image_bgr(payload)
 
             # Resolve the exact model attached to the job; fall back to

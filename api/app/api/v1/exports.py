@@ -4,17 +4,28 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_project_role
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import ExportFormat, ExportJob, JobStatus, ProjectRole, User
 from app.schemas.jobs import ExportCreateRequest, ExportJobResponse
 from app.services.jobs import DispatchFailedError, create_and_dispatch_job
-from app.services.minio_client import presign_get
+from app.storage import get_storage_backend
 
 
 router = APIRouter(tags=["exports"])
 
 
 def _to_response(job: ExportJob) -> ExportJobResponse:
+    download_url = None
+    if job.object_key:
+        download_url = (
+            get_storage_backend()
+            .create_download_target(
+                object_key=job.object_key,
+                expires_in=get_settings().minio_presign_expiry_seconds,
+            )
+            .url
+        )
     return ExportJobResponse(
         id=job.id,
         project_id=job.project_id,
@@ -25,7 +36,7 @@ def _to_response(job: ExportJob) -> ExportJobResponse:
         error_text=job.error_text,
         created_at=job.created_at,
         finished_at=job.finished_at,
-        download_url=presign_get(job.object_key) if job.object_key else None,
+        download_url=download_url,
     )
 
 
