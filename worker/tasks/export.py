@@ -25,7 +25,7 @@ from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
 from app.services.minio_client import download_to_file, put_file
 from worker.converters.geometry import geometry_to_coco, geometry_to_yolo_row
-from worker.execution import (
+from app.jobs.execution import (
     TransientJobError,
     begin_job,
     complete_job,

@@ -78,9 +78,11 @@ packages = [
     "app.cli",
     "app.core",
     "app.db",
+    "app.jobs",
     "app.models",
     "app.schemas",
     "app.services",
+    "app.web",
     "worker",
     "worker.converters",
     "worker.ml",
@@ -94,9 +96,11 @@ app = "api/app"
 "app.cli" = "api/app/cli"
 "app.core" = "api/app/core"
 "app.db" = "api/app/db"
+"app.jobs" = "api/app/jobs"
 "app.models" = "api/app/models"
 "app.schemas" = "api/app/schemas"
 "app.services" = "api/app/services"
+"app.web" = "api/app/web"
 worker = "worker"
 "worker.converters" = "worker/converters"
 "worker.ml" = "worker/ml"

@@ -18,12 +18,12 @@ project.
 """
 
 from datetime import datetime, timezone
+from typing import Callable
 from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_project_role
 from app.models import (
     Annotation,
     AnnotationSource,
@@ -32,6 +32,7 @@ from app.models import (
     AutoLabelJob,
     Image,
     JobStatus,
+    ProjectMembership,
     ProjectRole,
     ReviewAction,
     Task,
@@ -51,6 +52,9 @@ class RevisionConflictError(Exception):
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+Authorize = Callable[..., ProjectMembership | None]
 
 
 def _lock_image(db: Session, image_id) -> Image:
@@ -211,6 +215,7 @@ def save_annotation_revision(
     expected_revision: int,
     items: list,
     actor: User,
+    authorize: Authorize,
 ) -> tuple[list[Annotation], int]:
     """Insert a complete new revision of annotations for an image.
 
@@ -219,7 +224,7 @@ def save_annotation_revision(
     inserted rows and the new revision.
     """
     image = _lock_image(db, image_id)
-    require_project_role(db, actor, image.project_id, min_role=ProjectRole.annotator)
+    authorize(image.project_id, min_role=ProjectRole.annotator)
 
     current_revision = int(image.annotation_revision)
     if expected_revision != current_revision:
@@ -331,6 +336,7 @@ def review_annotation(
     action: str,
     comment: str | None,
     actor: User,
+    authorize: Authorize,
     image: Image | None = None,
 ) -> Annotation:
     """Review a single annotation in a complete new image revision.
@@ -346,7 +352,7 @@ def review_annotation(
     if image is None:
         image = _lock_image(db, annotation.image_id)
 
-    require_project_role(db, actor, image.project_id, min_role=ProjectRole.reviewer)
+    authorize(image.project_id, min_role=ProjectRole.reviewer)
     current_rows = (
         db.query(Annotation)
         .filter(
@@ -410,6 +416,7 @@ def bulk_review_annotations(
     *,
     items: list,
     actor: User,
+    authorize: Authorize,
 ) -> list[Annotation]:
     """Review up to 200 annotations of one image in a single transaction.
 
@@ -438,7 +445,7 @@ def bulk_review_annotations(
 
     project_id = project_ids.pop()
     image_id = image_ids.pop()
-    require_project_role(db, actor, project_id, min_role=ProjectRole.reviewer)
+    authorize(project_id, min_role=ProjectRole.reviewer)
 
     image = _lock_image(db, image_id)
 

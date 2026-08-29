@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_project_role
+from app.api.deps import authorization_context, get_current_user, require_project_role
 from app.db.session import get_db
 from app.models import (
     AutoLabelJob,
@@ -109,6 +109,7 @@ def save_annotations(
             expected_revision=payload.expected_revision,
             items=payload.annotations,
             actor=current_user,
+            authorize=authorization_context(db, current_user),
         )
     except RevisionConflictError as exc:
         raise HTTPException(
@@ -185,7 +186,12 @@ def bulk_review(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[AnnotationView]:
-    rows = bulk_review_annotations(db, items=payload.items, actor=current_user)
+    rows = bulk_review_annotations(
+        db,
+        items=payload.items,
+        actor=current_user,
+        authorize=authorization_context(db, current_user),
+    )
 
     project_id = rows[0].project_id
     image = db.get(Image, rows[0].image_id)
@@ -216,6 +222,7 @@ def review_annotation_route(
         action=payload.action,
         comment=payload.comment,
         actor=current_user,
+        authorize=authorization_context(db, current_user),
     )
 
     image = db.get(Image, annotation.image_id)

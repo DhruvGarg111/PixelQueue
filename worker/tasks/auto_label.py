@@ -19,7 +19,7 @@ from app.services.annotations import apply_auto_label_revision
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
 from app.services.minio_client import get_object_bytes
-from worker.execution import (
+from app.jobs.execution import (
     TransientJobError,
     begin_job,
     complete_job,
