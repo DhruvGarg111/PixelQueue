@@ -64,7 +64,8 @@ services:
   api:
     build:
       context: .
-      dockerfile: ./api/Dockerfile
+      dockerfile: ./Dockerfile
+      target: web
     restart: unless-stopped
     depends_on:
       postgres:
@@ -120,7 +121,8 @@ services:
   worker:
     build:
       context: .
-      dockerfile: ./worker/Dockerfile
+      dockerfile: ./Dockerfile
+      target: worker
     restart: unless-stopped
     depends_on:
       postgres:

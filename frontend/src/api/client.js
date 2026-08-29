@@ -1,6 +1,10 @@
 import { useAuthStore } from "../store/authStore";
 
-const configuredApiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
+// Same-origin API access: browser code uses relative /api paths in both
+// development (Vite proxy) and production (FastAPI serves the SPA), so no
+// separately-configured API origin is required (plan §6.3). VITE_API_URL
+// remains an explicit override for advanced split deployments.
+const configuredApiUrl = import.meta.env.VITE_API_URL || "";
 const API_URL = (configuredApiUrl ?? "").replace(/\/+$/, "");
 
 function getCookie(name) {

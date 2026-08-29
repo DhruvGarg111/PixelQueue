@@ -19,6 +19,7 @@ venv/
 test_env/
 tmp/
 tests/
+docs/
 frontend/node_modules/
 frontend/dist/
 *.egg-info/

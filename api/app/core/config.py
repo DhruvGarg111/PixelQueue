@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     minio_region: str = "us-east-1"
     minio_bucket: str = "annotation-artifacts"
     minio_presign_expiry_seconds: int = 900
+    # ``minio`` is the only enabled backend in this work package; the
+    # local filesystem backend registers itself when it lands.
+    storage_backend: str = "minio"
     max_image_bytes: int = 20 * 1024 * 1024
     allowed_image_content_types: str = "image/png,image/jpeg,image/jpg,image/webp"
 
@@ -59,6 +62,13 @@ class Settings(BaseSettings):
     default_auto_label_provider: str = "yolo_seg"
     auto_label_fallback: bool = True
     auto_label_max_predictions: int = 12
+
+    # Absolute path to the built frontend (index.html + assets/). Empty
+    # means "packaged default" (api/app/web/static next to the module);
+    # the web image sets this because pip installs the package into
+    # site-packages while the frontend build is copied into the source
+    # tree.
+    static_dir: str = ""
 
     celery_broker_url: str = "redis://redis:6379/0"
     celery_result_backend: str = "redis://redis:6379/1"

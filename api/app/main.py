@@ -11,7 +11,8 @@ from app.core.config import get_settings
 from app.core.csrf import CSRFMiddleware
 from app.core.metrics import metrics_middleware
 from app.core.rate_limit import limiter
-from app.services.minio_client import ensure_bucket
+from app.storage import get_storage_backend
+from app.web.static import register_static_app
 
 settings = get_settings()
 cors_origins = settings.cors_origins
@@ -20,7 +21,7 @@ allow_credentials = "*" not in cors_origins
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    ensure_bucket()
+    get_storage_backend().ensure_ready()
     app.state.oauth_http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(10.0, connect=5.0),
         limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
@@ -47,3 +48,8 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+
+# API, health, metrics, OpenAPI, and SSE routes are registered above;
+# static asset mounting and the SPA fallback come last so nothing the
+# backend owns is shadowed by the frontend build (plan §6.2).
+register_static_app(app)
