@@ -24,7 +24,7 @@ describe("geometry transforms", () => {
                 ],
             },
             1000,
-            500,
+            500
         );
         expect(points).toEqual([100, 100, 200, 150, 300, 200]);
     });

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getAnnotations, nextTask, triggerAutoLabel } from "../api";
+import { getAnnotations, getImage, nextTask, triggerAutoLabel } from "../api";
 import { useAnnotationStore } from "../store/annotationStore";
 import { getErrorMessage } from "../utils/error";
+import { isPresignedUrlExpiring } from "../utils/presignedUrl";
 import { useAnnotationAutosave } from "./useAnnotationAutosave";
 import { useProjectEvents } from "./useProjectEvents";
 
@@ -22,10 +23,24 @@ export const useAnnotationTask = (projectId) => {
 
     const revisionRef = useRef(0);
     const taskRef = useRef(null);
+    const loadInFlightRef = useRef(false);
+    const loadRequestRef = useRef(0);
 
-    useEffect(() => { taskRef.current = task; }, [task]);
+    useEffect(() => {
+        taskRef.current = task;
+    }, [task]);
 
-    const autosave = useAnnotationAutosave({
+    // Keep the stable autosave callbacks separate from the hook's changing
+    // state object so project SSE subscribers do not reconnect on every render.
+    const {
+        saveState,
+        saveError,
+        conflictRevision,
+        flush,
+        acknowledge,
+        reloadFromServer,
+        replaceLocal,
+    } = useAnnotationAutosave({
         imageId: task?.image_id ?? null,
         revision,
         annotations,
@@ -41,30 +56,85 @@ export const useAnnotationTask = (projectId) => {
         },
     });
 
-    const applyServerBundle = useCallback((bundle, { nextStatus = "Task loaded" } = {}) => {
-        autosave.acknowledge();
-        setAnnotationsFromServer(bundle.annotations);
-        setRevision(bundle.revision);
-        revisionRef.current = bundle.revision;
-        setStatus(nextStatus);
-    }, [autosave, setAnnotationsFromServer]);
+    const applyServerBundle = useCallback(
+        (bundle, { nextStatus = "Task loaded" } = {}) => {
+            acknowledge();
+            setAnnotationsFromServer(bundle.annotations);
+            setRevision(bundle.revision);
+            revisionRef.current = bundle.revision;
+            setStatus(nextStatus);
+        },
+        [acknowledge, setAnnotationsFromServer]
+    );
 
     const loadNext = async (excludeTaskId = null) => {
-        // Send any pending edits for the current image before switching.
-        if (taskRef.current) {
-            await autosave.flush();
-        }
-        setStatus("Loading next task...");
+        if (loadInFlightRef.current) return;
+        loadInFlightRef.current = true;
+        const requestId = ++loadRequestRef.current;
         setHydrating(true);
-        try {
-            const next = await nextTask(projectId, excludeTaskId || undefined);
-            setTask(next);
 
+        // Send any pending edits for the current image before switching.
+        try {
+            if (taskRef.current) await flush();
+            if (requestId !== loadRequestRef.current) return;
+            taskRef.current = null;
+            setTask(null);
+            setStatus("Loading next task...");
+            const next = await nextTask(projectId, excludeTaskId || undefined);
             const bundle = await getAnnotations(next.image_id);
+            if (requestId !== loadRequestRef.current) return;
+            taskRef.current = next;
+            setTask(next);
             applyServerBundle(bundle, { nextStatus: "Task loaded" });
             setAutoLabelState("idle");
+        } catch (error) {
+            if (requestId === loadRequestRef.current) throw error;
         } finally {
-            setHydrating(false);
+            if (requestId === loadRequestRef.current) {
+                loadInFlightRef.current = false;
+                setHydrating(false);
+            }
+        }
+    };
+
+    const loadTask = async (taskToLoad) => {
+        if (!taskToLoad?.image) {
+            return;
+        }
+        if (taskRef.current?.id === taskToLoad.id) {
+            return;
+        }
+        if (loadInFlightRef.current) return;
+        loadInFlightRef.current = true;
+        const requestId = ++loadRequestRef.current;
+        setHydrating(true);
+        try {
+            await flush();
+            if (requestId !== loadRequestRef.current) return;
+            taskRef.current = null;
+            setTask(null);
+            setStatus("Loading selected image...");
+            const [bundle, image] = await Promise.all([
+                getAnnotations(taskToLoad.image_id),
+                isPresignedUrlExpiring(taskToLoad.image.download_url)
+                    ? getImage(projectId, taskToLoad.image_id)
+                    : Promise.resolve(taskToLoad.image),
+            ]);
+            if (requestId !== loadRequestRef.current) return;
+            const refreshedTask = { ...taskToLoad, image };
+            taskRef.current = refreshedTask;
+            setTask(refreshedTask);
+            applyServerBundle(bundle, { nextStatus: "Task loaded" });
+            setAutoLabelState("idle");
+        } catch (error) {
+            if (requestId === loadRequestRef.current) {
+                setStatus(getErrorMessage(error, "Failed to load selected image"));
+            }
+        } finally {
+            if (requestId === loadRequestRef.current) {
+                loadInFlightRef.current = false;
+                setHydrating(false);
+            }
         }
     };
 
@@ -82,31 +152,45 @@ export const useAnnotationTask = (projectId) => {
     };
 
     useEffect(() => {
+        loadRequestRef.current += 1;
+        loadInFlightRef.current = false;
         loadNext().catch((err) => setStatus(getErrorMessage(err, "Failed to load task")));
-        return () => resetStore();
+        return () => {
+            loadRequestRef.current += 1;
+            loadInFlightRef.current = false;
+            resetStore();
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId]);
 
     // Route auto-label events from the shared project stream.
-    const handleProjectEvent = useCallback((body) => {
-        const currentTask = taskRef.current;
-        if (!currentTask || body.payload?.image_id !== currentTask.image_id) return;
+    const handleProjectEvent = useCallback(
+        (body) => {
+            const currentTask = taskRef.current;
+            if (!currentTask || body.payload?.image_id !== currentTask.image_id) return;
 
-        if (body.event === "auto_label_queued") {
-            setAutoLabelState("queued");
-            setStatus("Auto-label job queued");
-            return;
-        }
-        if (body.event === "auto_label_completed") {
-            getAnnotations(currentTask.image_id)
-                .then((bundle) => {
-                    if (taskRef.current?.image_id !== currentTask.image_id) return;
-                    applyServerBundle(bundle, { nextStatus: "Auto-label complete" });
-                    setAutoLabelState("completed");
-                })
-                .catch(() => undefined);
-        }
-    }, [applyServerBundle]);
+            if (body.event === "auto_label_queued") {
+                setAutoLabelState("queued");
+                setStatus("Auto-label job queued");
+                return;
+            }
+            if (body.event === "auto_label_completed") {
+                getAnnotations(currentTask.image_id)
+                    .then((bundle) => {
+                        if (taskRef.current?.image_id !== currentTask.image_id) return;
+                        applyServerBundle(bundle, { nextStatus: "Auto-label complete" });
+                        setAutoLabelState("completed");
+                    })
+                    .catch(() => undefined);
+                return;
+            }
+            if (body.event === "auto_label_failed") {
+                setAutoLabelState("failed");
+                setStatus(body.payload?.error || "Auto-label failed");
+            }
+        },
+        [applyServerBundle]
+    );
 
     useProjectEvents(projectId, { onEvent: handleProjectEvent });
 
@@ -127,14 +211,15 @@ export const useAnnotationTask = (projectId) => {
         task,
         revision,
         status,
-        saveState: autosave.saveState,
-        saveError: autosave.saveError,
-        conflictRevision: autosave.conflictRevision,
+        saveState,
+        saveError,
+        conflictRevision,
         autoLabelState,
-        reloadFromServer: autosave.reloadFromServer,
-        replaceLocal: autosave.replaceLocal,
+        reloadFromServer,
+        replaceLocal,
         handleLoadNext,
         loadNext,
+        loadTask,
         onAutoLabel,
         setStatus,
     };

@@ -3,8 +3,10 @@ import { commitUpload, presignUpload } from "../api";
 import { getErrorMessage } from "../utils/error";
 
 const normalizeUploadError = (error) => getErrorMessage(error, "Upload failed");
+const UPLOAD_CONCURRENCY = 3;
 
 const stateLabels = {
+    queued: "Queued",
     uploading: "Uploading...",
     committing: "Validating...",
     completed: "Uploaded",
@@ -41,7 +43,7 @@ export const useImageUpload = (projectId, { onComplete } = {}) => {
         const rows = files.map((file) => ({
             id: crypto.randomUUID(),
             name: file.name,
-            state: "uploading",
+            state: "queued",
             message: null,
         }));
         setUploads(rows);
@@ -50,39 +52,48 @@ export const useImageUpload = (projectId, { onComplete } = {}) => {
 
         try {
             let uploadedCount = 0;
-            const failures = [];
+            let failedCount = 0;
+            let nextIndex = 0;
 
-            for (let i = 0; i < rows.length; i += 1) {
-                const row = rows[i];
-                const file = files[i];
-                const contentType = file.type || "image/png";
+            const uploadNext = async () => {
+                while (nextIndex < rows.length) {
+                    const index = nextIndex;
+                    nextIndex += 1;
+                    const row = rows[index];
+                    const file = files[index];
+                    const contentType = file.type || "image/png";
 
-                try {
-                    const presigned = await presignUpload(projectId, file.name, contentType);
+                    try {
+                        updateFile(row.id, { state: "uploading" });
+                        const presigned = await presignUpload(projectId, file.name, contentType);
 
-                    const putRes = await fetch(presigned.upload_url, {
-                        method: "PUT",
-                        headers: { "Content-Type": contentType },
-                        body: file,
-                    });
-                    if (!putRes.ok) throw new Error(`upload failed (${putRes.status})`);
+                        const putRes = await fetch(presigned.upload_url, {
+                            method: "PUT",
+                            headers: { "Content-Type": contentType },
+                            body: file,
+                        });
+                        if (!putRes.ok) throw new Error(`upload failed (${putRes.status})`);
 
-                    updateFile(row.id, { state: "committing" });
-                    await commitUpload(projectId, {
-                        object_key: presigned.object_key,
-                        original_filename: file.name,
-                    });
+                        updateFile(row.id, { state: "committing" });
+                        await commitUpload(projectId, {
+                            object_key: presigned.object_key,
+                            original_filename: file.name,
+                        });
 
-                    updateFile(row.id, { state: "completed" });
-                    uploadedCount += 1;
-                } catch (err) {
-                    const message = normalizeUploadError(err);
-                    updateFile(row.id, { state: "failed", message });
-                    failures.push({ fileName: file.name, message });
+                        updateFile(row.id, { state: "completed" });
+                        uploadedCount += 1;
+                    } catch (err) {
+                        const message = normalizeUploadError(err);
+                        updateFile(row.id, { state: "failed", message });
+                        failedCount += 1;
+                    }
                 }
-            }
+            };
 
-            setSummary({ total: rows.length, ok: uploadedCount, failed: failures.length });
+            const workerCount = Math.min(UPLOAD_CONCURRENCY, rows.length);
+            await Promise.all(Array.from({ length: workerCount }, () => uploadNext()));
+
+            setSummary({ total: rows.length, ok: uploadedCount, failed: failedCount });
 
             if (uploadedCount > 0) {
                 await onComplete?.();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createExport, listExports } from "../api";
 import { getErrorMessage } from "../utils/error";
 import { useProjectEvents } from "./useProjectEvents";
+import { useToast } from "../components/ui/Toaster";
 
 /**
  * Manages the exports list: loading, SSE refresh, slow polling as a
@@ -11,10 +12,14 @@ export const useExportsList = (projectId) => {
     const [jobs, setJobs] = useState([]);
     const [status, setStatus] = useState("Ready");
     const [busy, setBusy] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const { toast } = useToast();
 
     const completedCount = jobs.filter((j) => j.status === "completed").length;
     const failedCount = jobs.filter((j) => j.status === "failed").length;
-    const activeCount = jobs.filter((j) => j.status !== "completed" && j.status !== "failed").length;
+    const activeCount = jobs.filter(
+        (j) => j.status !== "completed" && j.status !== "failed"
+    ).length;
 
     const load = useCallback(async () => {
         const data = await listExports(projectId);
@@ -23,16 +28,26 @@ export const useExportsList = (projectId) => {
 
     // Initial load
     useEffect(() => {
-        load().catch((err) => setStatus(getErrorMessage(err, "Failed loading exports")));
+        setLoading(true);
+        load()
+            .catch((err) => setStatus(getErrorMessage(err, "Failed loading exports")))
+            .finally(() => setLoading(false));
     }, [load]);
 
     // Refresh on export lifecycle events from the shared project stream;
     // the authoritative state is re-fetched after each event.
-    const handleExportEvent = useCallback((body) => {
-        if (body.event === "export_queued" || body.event === "export_completed" || body.event === "export_failed") {
-            load().catch(() => {});
-        }
-    }, [load]);
+    const handleExportEvent = useCallback(
+        (body) => {
+            if (
+                body.event === "export_queued" ||
+                body.event === "export_completed" ||
+                body.event === "export_failed"
+            ) {
+                load().catch(() => {});
+            }
+        },
+        [load]
+    );
 
     useProjectEvents(projectId, { onEvent: handleExportEvent });
 
@@ -48,9 +63,16 @@ export const useExportsList = (projectId) => {
         try {
             await createExport(projectId, format);
             setStatus(`${format.toUpperCase()} export queued`);
+            toast({
+                title: "Export queued",
+                description: `${format.toUpperCase()} is being prepared.`,
+                tone: "success",
+            });
             await load();
         } catch (err) {
-            setStatus(getErrorMessage(err, "Export failed"));
+            const message = getErrorMessage(err, "Export failed");
+            setStatus(message);
+            toast({ title: "Export failed", description: message, tone: "danger" });
         } finally {
             setBusy(false);
         }
@@ -60,6 +82,7 @@ export const useExportsList = (projectId) => {
         jobs,
         status,
         busy,
+        loading,
         completedCount,
         failedCount,
         activeCount,

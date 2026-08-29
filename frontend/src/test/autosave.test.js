@@ -44,11 +44,18 @@ describe("useAnnotationAutosave", () => {
     it("serializes saves: one request at a time, retries with the returned revision", async () => {
         let resolveFirst;
         saveAnnotations
-            .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        resolveFirst = resolve;
+                    })
+            )
             .mockResolvedValueOnce({ revision: 5 });
 
         const props = makeProps();
-        const { result, rerender } = renderHook((p) => useAnnotationAutosave(p), { initialProps: props });
+        const { result, rerender } = renderHook((p) => useAnnotationAutosave(p), {
+            initialProps: props,
+        });
 
         // Activate the task: image + initial annotations arrive from the server.
         act(() => {
@@ -64,12 +71,16 @@ describe("useAnnotationAutosave", () => {
         expect(saveAnnotations).toHaveBeenCalledTimes(1);
         expect(saveAnnotations).toHaveBeenCalledWith(
             "img-1",
-            expect.objectContaining({ expected_revision: 3 }),
+            expect.objectContaining({ expected_revision: 3 })
         );
 
         // The user edits while the request is in flight.
         act(() => {
-            rerender({ ...props, imageId: "img-1", annotations: [bbox("a1", "car"), bbox("a2", "truck")] });
+            rerender({
+                ...props,
+                imageId: "img-1",
+                annotations: [bbox("a1", "car"), bbox("a2", "truck")],
+            });
         });
 
         // The first save completes with revision 4; the queued follow-up
@@ -89,7 +100,7 @@ describe("useAnnotationAutosave", () => {
             expect.objectContaining({
                 expected_revision: 4,
                 annotations: expect.arrayContaining([expect.objectContaining({ label: "truck" })]),
-            }),
+            })
         );
         await act(async () => {
             await vi.advanceTimersByTimeAsync(0);
@@ -103,7 +114,9 @@ describe("useAnnotationAutosave", () => {
             .mockResolvedValueOnce({ revision: 8 });
 
         const props = makeProps();
-        const { result, rerender } = renderHook((p) => useAnnotationAutosave(p), { initialProps: props });
+        const { result, rerender } = renderHook((p) => useAnnotationAutosave(p), {
+            initialProps: props,
+        });
 
         act(() => {
             rerender({ ...props, imageId: "img-1", annotations: [bbox("a1", "car")] });
@@ -117,7 +130,11 @@ describe("useAnnotationAutosave", () => {
 
         // Further edits must not silently overwrite the conflict state.
         act(() => {
-            rerender({ ...props, imageId: "img-1", annotations: [bbox("a1", "car"), bbox("a2", "truck")] });
+            rerender({
+                ...props,
+                imageId: "img-1",
+                annotations: [bbox("a1", "car"), bbox("a2", "truck")],
+            });
         });
         expect(result.current.saveState).toBe(AUTOSAVE.CONFLICT);
 
@@ -127,7 +144,7 @@ describe("useAnnotationAutosave", () => {
         });
         expect(saveAnnotations).toHaveBeenLastCalledWith(
             "img-1",
-            expect.objectContaining({ expected_revision: 7 }),
+            expect.objectContaining({ expected_revision: 7 })
         );
         expect(result.current.saveState).toBe(AUTOSAVE.SAVED);
     });
@@ -137,7 +154,9 @@ describe("useAnnotationAutosave", () => {
         getAnnotations.mockResolvedValue({ revision: 9, annotations: [bbox("a9", "van")] });
 
         const props = makeProps();
-        const { result, rerender } = renderHook((p) => useAnnotationAutosave(p), { initialProps: props });
+        const { result, rerender } = renderHook((p) => useAnnotationAutosave(p), {
+            initialProps: props,
+        });
 
         act(() => {
             rerender({ ...props, imageId: "img-1", annotations: [bbox("a1", "car")] });

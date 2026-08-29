@@ -4,12 +4,11 @@ import useImage from "use-image";
 import { useAnnotationStore } from "../store/annotationStore";
 import { denormalizeBBox, denormalizePolygon, normalizePoint } from "./geometry";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
-import { KeyboardShortcutModal } from "./KeyboardShortcutModal";
 
-const ACTIVE_STROKE = "#0DDFF2"; // primary cyan
-const IDLE_STROKE = "rgba(13,223,242,0.4)";
-const DIM_STROKE = "rgba(13,223,242,0.12)";
-const DRAFT_STROKE = "#A855F7"; // purple-500 for draft to distinguish
+const ACTIVE_STROKE = "#7C3AED";
+const IDLE_STROKE = "rgba(124,58,237,0.68)";
+const DIM_STROKE = "rgba(124,58,237,0.22)";
+const DRAFT_STROKE = "#8B5CF6";
 const ZOOM_STEP = 0.15;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 5;
@@ -65,7 +64,10 @@ export function CanvasStage({
 
     const zoomIn = useCallback(() => setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP)), []);
     const zoomOut = useCallback(() => setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP)), []);
-    const zoomReset = useCallback(() => { setZoom(1); setStagePos({ x: 0, y: 0 }); }, []);
+    const zoomReset = useCallback(() => {
+        setZoom(1);
+        setStagePos({ x: 0, y: 0 });
+    }, []);
 
     // Wire keyboard shortcuts
     useKeyboardShortcuts({ onZoomIn: zoomIn, onZoomOut: zoomOut, onZoomReset: zoomReset });
@@ -85,7 +87,10 @@ export function CanvasStage({
     const { displayWidth, displayHeight } = useMemo(() => {
         if (!imageWidth || !imageHeight) return { displayWidth: 800, displayHeight: 600 };
         const ratio = Math.min(availableWidth / imageWidth, availableHeight / imageHeight);
-        return { displayWidth: Math.round(imageWidth * ratio), displayHeight: Math.round(imageHeight * ratio) };
+        return {
+            displayWidth: Math.round(imageWidth * ratio),
+            displayHeight: Math.round(imageHeight * ratio),
+        };
     }, [availableWidth, availableHeight, imageHeight, imageWidth]);
 
     function stagePoint(evt) {
@@ -102,7 +107,14 @@ export function CanvasStage({
             type: "polygon",
             points: points.map((p) => normalizePoint(p.x, p.y, displayWidth, displayHeight)),
         };
-        addAnnotation({ id: uid(), label: "object", geometry, source: "manual", status: "draft", confidence: null });
+        addAnnotation({
+            id: uid(),
+            label: "object",
+            geometry,
+            source: "manual",
+            status: "draft",
+            confidence: null,
+        });
         setDraftPolygon([]);
     }
 
@@ -150,7 +162,14 @@ export function CanvasStage({
             w: w / displayWidth,
             h: h / displayHeight,
         };
-        addAnnotation({ id: uid(), label: "object", geometry, source: "manual", status: "draft", confidence: null });
+        addAnnotation({
+            id: uid(),
+            label: "object",
+            geometry,
+            source: "manual",
+            status: "draft",
+            confidence: null,
+        });
     }
 
     function onWheel(evt) {
@@ -172,93 +191,152 @@ export function CanvasStage({
 
     const draftPolygonPoints = draftPolygon.flatMap((p) => [p.x, p.y]);
 
-    const highlightStroke = (ann) => {
-        if (selectedId === ann.id) return ACTIVE_STROKE;
-        if (dimNonSelected && selectedId) return DIM_STROKE;
-        return IDLE_STROKE;
-    };
+    const highlightStroke = useCallback(
+        (ann) => {
+            if (selectedId === ann.id) return ACTIVE_STROKE;
+            if (dimNonSelected && selectedId) return DIM_STROKE;
+            return IDLE_STROKE;
+        },
+        [dimNonSelected, selectedId]
+    );
 
     // Memoize the annotations mapping so Konva reconciliation does not run on
     // every frame while drafting (e.g. draftBox updates on mouse move).
-    const renderedAnnotations = useMemo(() => annotations.map((ann) => {
-        const isInteractive = !readOnly;
-        if (ann.geometry.type === "bbox") {
-            const g = ann.geometry;
-            const bbox = denormalizeBBox(g, displayWidth, displayHeight);
-            return (
-                <Rect
-                    key={ann.id}
-                    x={bbox.x}
-                    y={bbox.y}
-                    width={bbox.w}
-                    height={bbox.h}
-                    stroke={highlightStroke(ann)}
-                    strokeWidth={2 / zoom}
-                    draggable={isInteractive && tool === "select"}
-                    onClick={() => (readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id))}
-                    onDragEnd={(evt) => {
-                        const nx = evt.target.x() / displayWidth;
-                        const ny = evt.target.y() / displayHeight;
-                        updateAnnotation(ann.id, {
-                            geometry: { ...g, x: Math.max(0, Math.min(1 - g.w, nx)), y: Math.max(0, Math.min(1 - g.h, ny)) },
-                        });
-                    }}
-                />
-            );
-        }
+    const renderedAnnotations = useMemo(
+        () =>
+            annotations.map((ann) => {
+                const isInteractive = !readOnly;
+                if (ann.geometry.type === "bbox") {
+                    const g = ann.geometry;
+                    const bbox = denormalizeBBox(g, displayWidth, displayHeight);
+                    return (
+                        <Rect
+                            key={ann.id}
+                            x={bbox.x}
+                            y={bbox.y}
+                            width={bbox.w}
+                            height={bbox.h}
+                            stroke={highlightStroke(ann)}
+                            strokeWidth={2 / zoom}
+                            draggable={isInteractive && tool === "select"}
+                            onClick={() =>
+                                readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id)
+                            }
+                            onDragEnd={(evt) => {
+                                const nx = evt.target.x() / displayWidth;
+                                const ny = evt.target.y() / displayHeight;
+                                updateAnnotation(ann.id, {
+                                    geometry: {
+                                        ...g,
+                                        x: Math.max(0, Math.min(1 - g.w, nx)),
+                                        y: Math.max(0, Math.min(1 - g.h, ny)),
+                                    },
+                                });
+                            }}
+                        />
+                    );
+                }
 
-        const g = ann.geometry;
-        const points = denormalizePolygon(g, displayWidth, displayHeight);
-        return (
-            <Group
-                key={ann.id}
-                draggable={isInteractive && tool === "select"}
-                onClick={() => (readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id))}
-                onDragEnd={(evt) => {
-                    const dx = evt.target.x();
-                    const dy = evt.target.y();
-                    evt.target.x(0);
-                    evt.target.y(0);
-                    updateAnnotation(ann.id, {
-                        geometry: {
-                            ...g,
-                            points: g.points.map((pt) => ({
-                                x: Math.max(0, Math.min(1, pt.x + dx / displayWidth)),
-                                y: Math.max(0, Math.min(1, pt.y + dy / displayHeight)),
-                            })),
-                        },
-                    });
-                }}
-            >
-                <Line
-                    points={points}
-                    closed
-                    stroke={highlightStroke(ann)}
-                    strokeWidth={2 / zoom}
-                    fill={selectedId === ann.id ? "rgba(13,223,242,0.15)" : "rgba(13,223,242,0.1)"}
-                />
-            </Group>
-        );
-    }), [annotations, zoom, selectedId, tool, displayWidth, displayHeight, readOnly, dimNonSelected, selectAnnotation, updateAnnotation, onSelectAnnotation]);
+                const g = ann.geometry;
+                const points = denormalizePolygon(g, displayWidth, displayHeight);
+                return (
+                    <Group
+                        key={ann.id}
+                        draggable={isInteractive && tool === "select"}
+                        onClick={() =>
+                            readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id)
+                        }
+                        onDragEnd={(evt) => {
+                            const dx = evt.target.x();
+                            const dy = evt.target.y();
+                            evt.target.x(0);
+                            evt.target.y(0);
+                            updateAnnotation(ann.id, {
+                                geometry: {
+                                    ...g,
+                                    points: g.points.map((pt) => ({
+                                        x: Math.max(0, Math.min(1, pt.x + dx / displayWidth)),
+                                        y: Math.max(0, Math.min(1, pt.y + dy / displayHeight)),
+                                    })),
+                                },
+                            });
+                        }}
+                    >
+                        <Line
+                            points={points}
+                            closed
+                            stroke={highlightStroke(ann)}
+                            strokeWidth={2 / zoom}
+                            fill={
+                                selectedId === ann.id
+                                    ? "rgba(124,58,237,0.16)"
+                                    : "rgba(124,58,237,0.07)"
+                            }
+                        />
+                    </Group>
+                );
+            }),
+        [
+            annotations,
+            zoom,
+            selectedId,
+            tool,
+            displayWidth,
+            displayHeight,
+            readOnly,
+            selectAnnotation,
+            updateAnnotation,
+            onSelectAnnotation,
+            highlightStroke,
+        ]
+    );
 
     return (
-        <div className="w-full h-full flex items-center justify-center" ref={containerRef}>
-            <div className="relative bg-[#0A1112] rounded overflow-hidden border border-primary/20">
-                {/* --- Zoom toolbar --- */}
-                <div className="absolute top-2 right-2 z-10 flex gap-1 p-1 bg-background-dark/80 backdrop-blur rounded border border-primary/20">
-                    <button onClick={zoomOut} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Zoom Out (Ctrl+-)">
-                        <span className="material-symbols-outlined text-[16px]">zoom_out</span>
+        <div className="relative flex h-full w-full items-center justify-center" ref={containerRef}>
+            <div className="relative overflow-hidden rounded-lg border border-line bg-surface shadow-md">
+                {/* Floating zoom controls stay attached to the canvas, out of the workspace chrome. */}
+                <div className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-lg border border-line bg-surface/95 p-1 shadow-md backdrop-blur">
+                    <button
+                        type="button"
+                        onClick={zoomOut}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink"
+                        title="Zoom out (Ctrl+-)"
+                        aria-label="Zoom out"
+                    >
+                        <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                            remove
+                        </span>
                     </button>
-                    <button onClick={zoomReset} className="h-7 px-2 rounded flex items-center justify-center bg-transparent text-primary/70 font-bold text-[10px] font-mono hover:bg-primary/5" title="Reset Zoom (Ctrl+0)">
+                    <button
+                        type="button"
+                        onClick={zoomReset}
+                        className="flex h-7 min-w-12 items-center justify-center rounded-md px-2 font-mono text-[10px] font-medium text-secondary hover:bg-muted hover:text-ink"
+                        title="Reset zoom (Ctrl+0)"
+                    >
                         {Math.round(zoom * 100)}%
                     </button>
-                    <button onClick={zoomIn} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Zoom In (Ctrl++)">
-                        <span className="material-symbols-outlined text-[16px]">zoom_in</span>
+                    <button
+                        type="button"
+                        onClick={zoomIn}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink"
+                        title="Zoom in (Ctrl++)"
+                        aria-label="Zoom in"
+                    >
+                        <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                            add
+                        </span>
                     </button>
-                    <button onClick={zoomReset} className="w-7 h-7 rounded flex items-center justify-center bg-transparent text-primary/50 hover:text-primary hover:bg-primary/5 transition-colors duration-150" title="Fit to image">
-                        <span className="material-symbols-outlined text-[16px]">fit_screen</span>
+                    <button
+                        type="button"
+                        onClick={zoomReset}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink"
+                        title="Fit to image"
+                        aria-label="Fit to image"
+                    >
+                        <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                            fit_screen
+                        </span>
                     </button>
-                    <KeyboardShortcutModal />
                 </div>
 
                 <Stage
@@ -275,7 +353,9 @@ export function CanvasStage({
                     onWheel={onWheel}
                 >
                     <Layer>
-                        {image && <KonvaImage image={image} width={displayWidth} height={displayHeight} />}
+                        {image && (
+                            <KonvaImage image={image} width={displayWidth} height={displayHeight} />
+                        )}
                         {renderedAnnotations}
                         {draftBox && (
                             <Rect
@@ -288,16 +368,26 @@ export function CanvasStage({
                                 strokeWidth={2 / zoom}
                             />
                         )}
-                        {draftPolygon.length > 1 && <Line points={draftPolygonPoints} stroke={DRAFT_STROKE} strokeWidth={2 / zoom} />}
+                        {draftPolygon.length > 1 && (
+                            <Line
+                                points={draftPolygonPoints}
+                                stroke={DRAFT_STROKE}
+                                strokeWidth={2 / zoom}
+                            />
+                        )}
                     </Layer>
                 </Stage>
             </div>
             {!readOnly && tool === "polygon" && draftPolygon.length > 0 && (
-                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background-dark/80 backdrop-blur px-4 py-2 rounded text-xs text-primary font-bold border border-primary/20 font-mono">
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-primary-light bg-surface/95 px-4 py-2 text-xs font-medium text-primary shadow-md backdrop-blur">
                     Click to add points. Double-click or click near first point to finish polygon.
                 </div>
             )}
-            {!readOnly && tool === "bbox" && <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-background-dark/80 backdrop-blur px-4 py-2 rounded text-xs text-primary font-bold border border-primary/20 font-mono">Drag to create a bounding box. Switch to select tool to reposition.</div>}
+            {!readOnly && tool === "bbox" && (
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-primary-light bg-surface/95 px-4 py-2 text-xs font-medium text-primary shadow-md backdrop-blur">
+                    Drag to create a bounding box. Switch to select tool to reposition.
+                </div>
+            )}
         </div>
     );
 }

@@ -1,35 +1,50 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-    content: [
-        "./index.html",
-        "./src/**/*.{js,ts,jsx,tsx}",
-    ],
-    darkMode: "class",
+    content: ["./index.html", "./src/**/*.{js,jsx}"],
     theme: {
         extend: {
             fontFamily: {
-                sans: ['"Inter"', 'sans-serif'],
-                display: ['"Space Grotesk"', '"Inter"', 'sans-serif'],
-                mono: ['"JetBrains Mono"', 'monospace'],
+                sans: ['"Instrument Sans"', "sans-serif"],
+                display: ['"Sora"', '"Instrument Sans"', "sans-serif"],
+                mono: ['"DM Mono"', "monospace"],
             },
             colors: {
-                // Dark theme token set
-                "primary": "#0ddff2",
-                "background-light": "#f5f8f8",
-                "background-dark": "#102122",
+                page: "#F3F1EA",
+                surface: "#FFFDF8",
+                muted: "#EAE6DD",
+                hover: "#E3DED3",
+                primary: "#D34A1B",
+                "primary-hover": "#A93615",
+                "primary-light": "#F7D8C8",
+                "primary-subtle": "#FFF0E8",
+                success: "#16765B",
+                "success-light": "#DDF3E8",
+                warning: "#A86B09",
+                "warning-light": "#FBECC4",
+                danger: "#B23A32",
+                "danger-light": "#F8E0DC",
+                ink: "#1E2824",
+                secondary: "#59635C",
+                quiet: "#88908A",
+                line: "#D8D3C8",
+                "line-hover": "#BDB6A9",
             },
+            spacing: { 13: "3.25rem" },
             borderRadius: {
-                // Two principal radii: controls (8px) and panels (16px)
-                "sm": "4px",
-                "DEFAULT": "8px",
-                "md": "8px",
-                "lg": "8px",
-                "xl": "16px",
-                "2xl": "16px",
-                "3xl": "16px",
-                "full": "9999px"
-            }
+                sm: "0.375rem",
+                DEFAULT: "0.5rem",
+                md: "0.625rem",
+                lg: "0.75rem",
+                xl: "1rem",
+            },
+            boxShadow: {
+                xs: "0 1px 2px rgba(30, 40, 36, 0.05)",
+                sm: "0 2px 5px rgba(30, 40, 36, 0.06), 0 1px 2px rgba(30, 40, 36, 0.04)",
+                md: "0 8px 20px rgba(30, 40, 36, 0.07), 0 2px 5px rgba(30, 40, 36, 0.04)",
+                lg: "0 20px 44px rgba(30, 40, 36, 0.11), 0 5px 14px rgba(30, 40, 36, 0.05)",
+                focus: "0 0 0 3px rgba(211, 74, 27, 0.18)",
+            },
         },
     },
     plugins: [],
-}
+};

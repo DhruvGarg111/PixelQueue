@@ -18,7 +18,7 @@ function renderPage(mode) {
     return render(
         <MemoryRouter>
             <LoginPage mode={mode} />
-        </MemoryRouter>,
+        </MemoryRouter>
     );
 }
 

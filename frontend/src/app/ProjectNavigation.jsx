@@ -2,51 +2,45 @@ import { NavLink, useParams } from "react-router-dom";
 import { useAuthStore } from "../store/authStore";
 import { canSeeAnnotate, canSeeReview, resolveProjectRole } from "../utils/projectRole";
 
-const tabClass = ({ isActive }) =>
-    `inline-flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${
-        isActive
-            ? "bg-primary/15 text-primary"
-            : "text-slate-300 hover:bg-primary/10 hover:text-primary"
-    }`;
+const navClass = ({ isActive }) =>
+    `flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${isActive ? "bg-primary-subtle text-primary" : "text-secondary hover:bg-muted hover:text-ink"}`;
 
-/**
- * Single navigation system for the authenticated shell.
- * Projects is always available; project tabs appear only when a project
- * is selected and are role-filtered for usability (the backend remains
- * the source of truth for authorization).
- */
 export function ProjectNavigation() {
     const { projectId } = useParams();
-    const me = useAuthStore((s) => s.me);
+    const me = useAuthStore((state) => state.me);
     const projectRole = resolveProjectRole(me, projectId);
+    const items = [
+        { to: "/projects", label: "Projects", icon: "folder_open", end: true },
+        ...(projectId
+            ? [{ to: `/projects/${projectId}`, label: "Dashboard", icon: "dashboard", end: true }]
+            : []),
+        ...(projectId && canSeeAnnotate(projectRole)
+            ? [{ to: `/projects/${projectId}/annotate`, label: "Annotate", icon: "ink_selection" }]
+            : []),
+        ...(projectId && canSeeReview(projectRole)
+            ? [{ to: `/projects/${projectId}/review`, label: "Review", icon: "fact_check" }]
+            : []),
+        ...(projectId
+            ? [{ to: `/projects/${projectId}/exports`, label: "Export", icon: "download" }]
+            : []),
+    ];
 
     return (
         <nav
             aria-label="Main navigation"
-            className="flex items-center gap-1 overflow-x-auto py-0.5 custom-scrollbar"
+            className="thin-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto"
         >
-            <NavLink to="/projects" end className={tabClass}>
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">dashboard</span>
-                Projects
-            </NavLink>
-            {projectId && canSeeAnnotate(projectRole) && (
-                <NavLink to={`/projects/${projectId}/annotate`} className={tabClass}>
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">crop_free</span>
-                    Annotate
+            {items.map(({ to, label, icon, end }) => (
+                <NavLink key={to} to={to} end={end} className={navClass}>
+                    <span
+                        className="material-symbols-outlined hidden text-[17px] md:inline"
+                        aria-hidden="true"
+                    >
+                        {icon}
+                    </span>
+                    <span>{label}</span>
                 </NavLink>
-            )}
-            {projectId && canSeeReview(projectRole) && (
-                <NavLink to={`/projects/${projectId}/review`} className={tabClass}>
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">checklist</span>
-                    Review
-                </NavLink>
-            )}
-            {projectId && (
-                <NavLink to={`/projects/${projectId}/exports`} className={tabClass}>
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
-                    Exports
-                </NavLink>
-            )}
+            ))}
         </nav>
     );
 }

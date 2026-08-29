@@ -1,13 +1,12 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuthStore } from "../store/authStore";
-import { useSessionBootstrap } from "./SessionBootstrap";
 
 function SessionLoader() {
     return (
-        <main className="flex min-h-screen items-center justify-center bg-background-dark font-display text-slate-100">
-            <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-6 py-4">
+        <main className="flex min-h-screen items-center justify-center bg-page font-display text-ink">
+            <div className="flex items-center gap-3 rounded-lg border border-primary-light bg-primary-subtle px-6 py-4 shadow-sm">
                 <span className="inline-block h-3 w-3 rounded-full bg-primary animate-pulse" />
-                <span className="font-mono text-xs font-bold uppercase tracking-widest text-primary">
+                <span className="font-mono text-xs font-medium uppercase tracking-widest text-primary">
                     Loading session
                 </span>
             </div>

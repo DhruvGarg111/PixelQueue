@@ -63,9 +63,15 @@ export function useAnnotationAutosave({
         setSaveState(next);
     }, []);
 
-    useEffect(() => { imageIdRef.current = imageId; }, [imageId]);
-    useEffect(() => { revisionRef.current = revision; }, [revision]);
-    useEffect(() => { annotationsRef.current = annotations; }, [annotations]);
+    useEffect(() => {
+        imageIdRef.current = imageId;
+    }, [imageId]);
+    useEffect(() => {
+        revisionRef.current = revision;
+    }, [revision]);
+    useEffect(() => {
+        annotationsRef.current = annotations;
+    }, [annotations]);
 
     // Task change: stop timers and drop queued follow-ups. An in-flight
     // request is left to complete server-side; its response is ignored

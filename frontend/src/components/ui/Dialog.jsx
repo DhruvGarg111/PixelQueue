@@ -1,41 +1,90 @@
-import { useEffect } from "react";
+import { useEffect, useId, useRef } from "react";
 
-/**
- * Minimal accessible modal dialog. Closes on backdrop click or Escape.
- */
 export function Dialog({ open, onClose, title, children }) {
+    const titleId = useId();
+    const closeRef = useRef(null);
+    const contentRef = useRef(null);
+    const onCloseRef = useRef(onClose);
+    const previouslyFocusedRef = useRef(null);
+
     useEffect(() => {
-        if (!open) {
-            return undefined;
-        }
-        function onKeyDown(event) {
-            if (event.key === "Escape") {
-                onClose();
-            }
-        }
-        document.addEventListener("keydown", onKeyDown);
+        onCloseRef.current = onClose;
+    }, [onClose]);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        previouslyFocusedRef.current = document.activeElement;
         const previousOverflow = document.body.style.overflow;
         document.body.style.overflow = "hidden";
-        return () => {
-            document.removeEventListener("keydown", onKeyDown);
-            document.body.style.overflow = previousOverflow;
+        closeRef.current?.focus();
+        const onKeyDown = (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                onCloseRef.current?.();
+                return;
+            }
+            if (event.key !== "Tab") return;
+
+            const focusable = contentRef.current?.querySelectorAll(
+                'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            );
+            if (!focusable?.length) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
         };
-    }, [open, onClose]);
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            document.removeEventListener("keydown", onKeyDown);
+            previouslyFocusedRef.current?.focus?.();
+        };
+    }, [open]);
 
-    if (!open) {
-        return null;
-    }
-
+    if (!open) return null;
     return (
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-stone-900/35 p-4 backdrop-blur-[2px]"
             role="dialog"
             aria-modal="true"
-            aria-label={title}
+            aria-labelledby={titleId}
         >
-            <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden="true" />
-            <div className="relative w-full max-w-md rounded-lg border border-primary/20 bg-background-dark p-6 shadow-2xl">
-                <h2 className="mb-4 font-display text-lg font-bold text-slate-100">{title}</h2>
+            <button
+                type="button"
+                className="absolute inset-0 cursor-default"
+                onClick={() => onCloseRef.current?.()}
+                aria-label="Close dialog"
+                tabIndex={-1}
+            />
+            <div
+                ref={contentRef}
+                className="dialog-content relative w-full max-w-md rounded-xl border border-line bg-surface p-6 shadow-lg"
+            >
+                <div className="mb-5 flex items-start justify-between gap-4">
+                    <h2 id={titleId} className="font-display text-lg font-semibold text-ink">
+                        {title}
+                    </h2>
+                    <button
+                        ref={closeRef}
+                        type="button"
+                        onClick={() => onCloseRef.current?.()}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-quiet hover:bg-muted hover:text-ink"
+                        aria-label="Close dialog"
+                    >
+                        <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+                            close
+                        </span>
+                    </button>
+                </div>
                 {children}
             </div>
         </div>

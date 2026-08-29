@@ -8,9 +8,7 @@ const MAX_HISTORY = 50;
  */
 function pushHistory(state) {
     const snapshot = state.annotations;
-    const past = state._past.length >= MAX_HISTORY
-        ? state._past.slice(1)
-        : state._past;
+    const past = state._past.length >= MAX_HISTORY ? state._past.slice(1) : state._past;
     return { _past: [...past, snapshot], _future: [] };
 }
 
@@ -77,9 +75,7 @@ export const useAnnotationStore = create((set, get) => ({
     updateAnnotation: (id, patch) =>
         set((state) => ({
             ...pushHistory(state),
-            annotations: state.annotations.map((it) =>
-                it.id === id ? { ...it, ...patch } : it,
-            ),
+            annotations: state.annotations.map((it) => (it.id === id ? { ...it, ...patch } : it)),
         })),
 
     removeAnnotation: (id) =>

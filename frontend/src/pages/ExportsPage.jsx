@@ -1,99 +1,169 @@
 import { useParams } from "react-router-dom";
 import { useExportsList } from "../hooks/useExportsList";
 import { ExportCard } from "../components/ExportCard";
+import { EmptyState } from "../components/EmptyState";
+import { PageHeader } from "../components/PageHeader";
+import { Card } from "../components/ui/Card";
+import { Skeleton } from "../components/ui/Skeleton";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
-import { cn } from "../lib/utils";
 
 const FORMATS = [
     {
         format: "coco",
         name: "COCO JSON",
-        description: "Bounding boxes and polygon segmentations in COCO format, with a categories file.",
-        icon: "view_in_ar",
+        description: "Bounding boxes and polygon segmentations for computer vision workflows.",
+        icon: "data_object",
+        tone: "bg-blue-50 text-blue-600",
     },
     {
         format: "yolo",
         name: "YOLO TXT",
-        description: "Per-image label files with normalized coordinates and a dataset.yaml class list.",
-        icon: "polyline",
+        description: "Normalized labels and a dataset.yaml file ready for YOLO training.",
+        icon: "description",
+        tone: "bg-success-light text-success",
     },
 ];
 
+function ExportSkeleton() {
+    return (
+        <div className="space-y-6 px-5 py-8 sm:px-6 lg:px-8">
+            <Skeleton className="h-16 w-2/3" />
+            <div className="grid gap-4 md:grid-cols-2">
+                <Skeleton className="h-48" />
+                <Skeleton className="h-48" />
+            </div>
+            <Skeleton className="h-56" />
+        </div>
+    );
+}
+
 export function ExportsPage() {
     const { projectId = "" } = useParams();
-    const { jobs, status, busy, completedCount, failedCount, activeCount, load, trigger } = useExportsList(projectId);
+    const { jobs, status, busy, loading, completedCount, failedCount, activeCount, load, trigger } =
+        useExportsList(projectId);
+    if (loading && jobs.length === 0) return <ExportSkeleton />;
 
     return (
-        <div className="flex flex-col gap-6 p-6 overflow-y-auto custom-scrollbar">
-            <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-slate-100 font-display mb-2">Exports</h1>
-                    <p className="text-sm text-slate-400">
-                        Package the approved annotations of each image&apos;s current revision into a dataset.
-                    </p>
-                </div>
-                <div className="flex items-center gap-4">
-                    {status && (
-                        <Badge variant="secondary" className="px-3 py-1 font-mono uppercase tracking-wider">
-                            {status}
-                        </Badge>
-                    )}
-                    <Button variant="outline" onClick={load} disabled={busy} size="sm" className="gap-2">
-                        <span className={`material-symbols-outlined text-[16px] ${busy ? "animate-spin" : ""}`} aria-hidden="true">sync</span>
-                        Refresh
-                    </Button>
-                </div>
-            </header>
-
-            {/* Format choices */}
-            <div className="grid gap-4 md:grid-cols-2">
-                {FORMATS.map(({ format, name, description, icon }) => (
-                    <div key={format} className="flex flex-col gap-3 rounded-lg border border-primary/20 bg-background-dark/80 p-5">
-                        <div className="flex items-center gap-3">
-                            <span className="material-symbols-outlined text-primary text-[24px]" aria-hidden="true">{icon}</span>
-                            <h2 className="font-display text-lg font-bold text-slate-100">{name}</h2>
-                        </div>
-                        <p className="text-sm leading-6 text-slate-400">{description}</p>
-                        <Button
-                            disabled={busy}
-                            onClick={() => trigger(format)}
-                            variant="outline"
-                            className="w-full justify-start gap-3 text-primary border-primary/30 hover:bg-primary/10"
-                        >
-                            {busy ? "Creating export..." : "Create export"}
+        <div className="h-full overflow-y-auto">
+            <div className="mx-auto w-full max-w-[1000px] space-y-7 px-5 py-8 sm:px-6 lg:px-8 lg:py-10">
+                <PageHeader
+                    title="Exports"
+                    description="Package approved annotations from the current image revisions into a training dataset."
+                    actions={
+                        <Button variant="outline" onClick={load} loading={busy} size="sm">
+                            <span
+                                className="material-symbols-outlined text-[18px]"
+                                aria-hidden="true"
+                            >
+                                refresh
+                            </span>
+                            Refresh
                         </Button>
-                    </div>
-                ))}
-            </div>
-
-            <p className="text-xs text-slate-500">
-                Exports include only approved annotations from the current revision of each image.
-            </p>
-
-            {/* Export history */}
-            <div>
-                <div className="mb-3 flex flex-wrap items-center gap-4">
-                    <h2 className="font-display text-lg font-bold text-slate-100">Export history</h2>
-                    <div className="flex gap-4 text-sm text-slate-400">
-                        <span><strong className={cn("font-bold", activeCount > 0 ? "text-amber-400" : "text-slate-200")}>{activeCount}</strong> active</span>
-                        <span><strong className="font-bold text-[#10B981]">{completedCount}</strong> completed</span>
-                        <span><strong className="font-bold text-red-400">{failedCount}</strong> failed</span>
-                    </div>
-                </div>
-
-                {jobs.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-primary/20 bg-primary/5 p-12 text-center">
-                        <span className="material-symbols-outlined text-[32px] text-primary/40 mb-3" aria-hidden="true">download</span>
-                        <p className="text-sm text-slate-400">No exports yet. Create a COCO or YOLO export to get started.</p>
-                    </div>
-                ) : (
-                    <div className="flex flex-col gap-3">
-                        {jobs.map((job) => (
-                            <ExportCard key={job.id} job={job} />
-                        ))}
+                    }
+                />
+                {status && (
+                    <div
+                        role="status"
+                        className="rounded-lg border border-primary-light bg-primary-subtle px-4 py-3 text-sm text-secondary"
+                    >
+                        {status}
                     </div>
                 )}
+                <div className="grid gap-4 md:grid-cols-2">
+                    {FORMATS.map(({ format, name, description, icon, tone }) => (
+                        <Card
+                            key={format}
+                            className="group flex flex-col justify-between p-5 transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-line-hover hover:shadow-md"
+                        >
+                            <div>
+                                <div className="flex items-center justify-between gap-3">
+                                    <span
+                                        className={`flex h-11 w-11 items-center justify-center rounded-xl ${tone}`}
+                                    >
+                                        <span
+                                            className="material-symbols-outlined text-[23px]"
+                                            aria-hidden="true"
+                                        >
+                                            {icon}
+                                        </span>
+                                    </span>
+                                    <Badge variant="outline">{format}</Badge>
+                                </div>
+                                <h2 className="mt-5 font-display text-lg font-semibold text-ink">
+                                    {name}
+                                </h2>
+                                <p className="mt-2 max-w-md text-sm leading-6 text-secondary">
+                                    {description}
+                                </p>
+                            </div>
+                            <Button
+                                disabled={busy}
+                                onClick={() => trigger(format)}
+                                variant="outline"
+                                className="mt-6 w-full justify-between"
+                            >
+                                Create Export
+                                <span
+                                    className="material-symbols-outlined text-[18px]"
+                                    aria-hidden="true"
+                                >
+                                    archive
+                                </span>
+                            </Button>
+                        </Card>
+                    ))}
+                </div>
+                <p className="flex items-center gap-2 text-xs text-secondary">
+                    <span
+                        className="material-symbols-outlined text-[16px] text-primary"
+                        aria-hidden="true"
+                    >
+                        verified
+                    </span>
+                    Only approved annotations from the current revision of each image are included.
+                </p>
+                <section>
+                    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                            <h2 className="font-display text-xl font-semibold text-ink">
+                                Export History
+                            </h2>
+                            <p className="mt-1 text-xs text-secondary">
+                                Your most recent dataset packages
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-secondary">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span
+                                    className={`h-2 w-2 rounded-full ${activeCount ? "bg-warning" : "bg-quiet"}`}
+                                />
+                                {activeCount} active
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="h-2 w-2 rounded-full bg-success" />
+                                {completedCount} completed
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="h-2 w-2 rounded-full bg-danger" />
+                                {failedCount} failed
+                            </span>
+                        </div>
+                    </div>
+                    {jobs.length === 0 ? (
+                        <EmptyState
+                            icon="archive"
+                            title="No exports yet"
+                            description="Create a COCO or YOLO export when your approved annotations are ready."
+                        />
+                    ) : (
+                        <div className="space-y-3">
+                            {jobs.map((job) => (
+                                <ExportCard key={job.id} job={job} />
+                            ))}
+                        </div>
+                    )}
+                </section>
             </div>
         </div>
     );

@@ -62,13 +62,10 @@ export async function upsertProjectMember(projectId, payload) {
 }
 
 export async function presignUpload(projectId, fileName, contentType) {
-    return apiRequest(
-        `/api/v1/projects/${projectId}/images/presign-upload`,
-        {
-            method: "POST",
-            body: JSON.stringify({ file_name: fileName, content_type: contentType }),
-        },
-    );
+    return apiRequest(`/api/v1/projects/${projectId}/images/presign-upload`, {
+        method: "POST",
+        body: JSON.stringify({ file_name: fileName, content_type: contentType }),
+    });
 }
 
 export async function commitUpload(projectId, payload) {
@@ -83,9 +80,21 @@ export async function nextTask(projectId, excludeTaskId) {
     return apiRequest(`/api/v1/projects/${projectId}/tasks/next${query}`);
 }
 
-export async function listTasks(projectId, status) {
-    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+export async function listTasks(projectId, status, imageLimit = 0, limit = 0) {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (imageLimit > 0) params.set("include_images", String(imageLimit));
+    if (limit > 0) params.set("limit", String(limit));
+    const query = params.size ? `?${params.toString()}` : "";
     return apiRequest(`/api/v1/projects/${projectId}/tasks${query}`);
+}
+
+export async function getTaskStats(projectId) {
+    return apiRequest(`/api/v1/projects/${projectId}/task-stats`);
+}
+
+export async function getImage(projectId, imageId) {
+    return apiRequest(`/api/v1/projects/${projectId}/images/${imageId}`);
 }
 
 export async function getAnnotations(imageId) {

@@ -4,6 +4,7 @@ import { API_URL } from "../api/client";
 const EVENT_NAMES = [
     "auto_label_queued",
     "auto_label_completed",
+    "auto_label_failed",
     "annotations_saved",
     "annotation_reviewed",
     "export_queued",
@@ -21,7 +22,7 @@ function getConnection(projectId) {
     if (!conn) {
         const source = new EventSource(
             `${API_URL}/api/v1/events/stream?project_id=${encodeURIComponent(projectId)}`,
-            { withCredentials: true },
+            { withCredentials: true }
         );
         const callbacks = new Set();
         const dispatch = (evt) => {

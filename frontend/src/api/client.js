@@ -40,7 +40,7 @@ async function refreshSession() {
                     retryOnAuth: false,
                 });
                 return true;
-            } catch (error) {
+            } catch {
                 useAuthStore.getState().clear();
                 return false;
             } finally {
@@ -81,7 +81,8 @@ function toApiError(response, body) {
         } else if (detail && typeof detail === "object") {
             message = typeof detail.message === "string" ? detail.message : message;
             code = typeof detail.code === "string" ? detail.code : null;
-            currentRevision = typeof detail.current_revision === "number" ? detail.current_revision : null;
+            currentRevision =
+                typeof detail.current_revision === "number" ? detail.current_revision : null;
         }
     }
 
@@ -112,11 +113,10 @@ export async function apiRequest(path, options = {}) {
         credentials: "include",
     });
 
-    const shouldRetryWithRefresh = (
-        response.status === 401
-        && options.retryOnAuth !== false
-        && !path.startsWith("/api/v1/auth/")
-    );
+    const shouldRetryWithRefresh =
+        response.status === 401 &&
+        options.retryOnAuth !== false &&
+        !path.startsWith("/api/v1/auth/");
 
     if (shouldRetryWithRefresh) {
         const refreshed = await refreshSession();

@@ -19,7 +19,9 @@ export function resolveProjectRole(me, projectId) {
     if (me.global_role === "admin") {
         return "admin";
     }
-    const membership = me.memberships?.find((item) => String(item.project_id) === String(projectId));
+    const membership = me.memberships?.find(
+        (item) => String(item.project_id) === String(projectId)
+    );
     return membership?.role ?? null;
 }
 
