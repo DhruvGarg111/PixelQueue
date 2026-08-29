@@ -1,5 +1,4 @@
-import pytest
-from converters.geometry import geometry_to_yolo_row
+from worker.converters.geometry import geometry_to_yolo_row
 
 def test_geometry_to_yolo_row_polygon():
     geometry = {

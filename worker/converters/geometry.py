@@ -66,8 +66,8 @@ def geometry_to_yolo_row(class_id: int, geometry: dict[str, Any]) -> str:
     if len(pts) < 3:
         return f"{class_id} 0.500000 0.500000 1.000000 1.000000"
 
-    # ⚡ Bolt Optimization: Aggregating all parts into a single list and using
-    # a single `" ".join(parts)` operation to minimize string allocation overhead.
+    # One join instead of repeated string concatenation keeps the per-row
+    # allocation cost flat for large label files.
     parts = [str(class_id)]
     for p in pts:
         x, y = point_to_xy(p)

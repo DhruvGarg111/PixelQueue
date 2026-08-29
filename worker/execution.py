@@ -1,18 +1,26 @@
 """Centralized Celery job state transitions.
 
 Tasks use begin/complete/fail instead of mutating job status inline so
-every job records consistent started/finished timestamps, attempt
-counts, and safe error categories. These helpers never commit; the
+every job records consistent finished timestamps, attempt counts, and
+safe error categories; started timestamps are recorded when the model
+provides that field. These helpers never commit; the
 caller owns the transaction boundary.
 """
 
 from datetime import datetime, timezone
+
+from minio.error import S3Error
+from sqlalchemy.exc import OperationalError
+from urllib3.exceptions import HTTPError
 
 from app.models import JobStatus
 
 
 class TransientJobError(Exception):
     """A retryable infrastructure hiccup (broker, redis, minio, db)."""
+
+
+MAX_JOB_ATTEMPTS = 4
 
 
 def _now() -> datetime:
@@ -24,7 +32,7 @@ def begin_job(job) -> bool:
     if job.status == JobStatus.completed:
         return False
     job.status = JobStatus.running
-    if job.started_at is None:
+    if hasattr(job, "started_at") and job.started_at is None:
         job.started_at = _now()
     job.attempt_count = (job.attempt_count or 0) + 1
     return True
@@ -39,6 +47,23 @@ def fail_job(job, exc: Exception) -> None:
     job.status = JobStatus.failed
     job.finished_at = _now()
     job.error_text = safe_error_text(exc)
+
+
+def is_transient_dependency_error(exc: Exception) -> bool:
+    """Return whether a dependency failure is safe to retry.
+
+    MinIO transport failures surface as urllib3 errors, while object-store
+    responses use S3Error. Database connection failures use OperationalError.
+    """
+    return isinstance(exc, (S3Error, OperationalError, HTTPError))
+
+
+def retry_or_fail(job, exc: Exception, *, max_attempts: int = MAX_JOB_ATTEMPTS) -> bool:
+    """Return True while retry budget remains; otherwise mark the job failed."""
+    if (job.attempt_count or 0) < max_attempts:
+        return True
+    fail_job(job, exc)
+    return False
 
 
 def safe_error_text(exc: Exception, *, prefix: str | None = None, limit: int = 500) -> str:

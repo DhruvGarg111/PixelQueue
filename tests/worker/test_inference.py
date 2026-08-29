@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import struct
 import zlib
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from worker.ml.inference import InferenceError, decode_image_bgr, run_inference
+from worker.ml.inference import InferenceError, decode_image_bgr, resolve_weights, run_inference
 
 cv2 = pytest.importorskip("cv2")
 
@@ -73,6 +75,90 @@ def test_decode_rejects_oversized_pixels():
         decode_image_bgr(_oversized_png_bomb())
 
 
+def test_resolve_weights_reuses_unchanged_object(monkeypatch, tmp_path):
+    import worker.ml.inference as inference
+
+    downloads = 0
+
+    def get_weights(_object_key):
+        nonlocal downloads
+        downloads += 1
+        return b"model-weights"
+
+    inference._weight_paths.clear()
+    monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
+    monkeypatch.setattr(
+        inference,
+        "stat_object",
+        lambda _object_key: SimpleNamespace(etag="weights-v1", size=13, version_id=None, last_modified=None),
+    )
+    monkeypatch.setattr(inference, "get_object_bytes", get_weights)
+
+    first = resolve_weights("model", "v1", "models/model/v1/model.pt")
+    second = resolve_weights("model", "v1", "models/model/v1/model.pt")
+
+    assert downloads == 1
+    assert second == first
+    inference._weight_paths.clear()
+
+
+def test_resolve_weights_refreshes_changed_object(monkeypatch, tmp_path):
+    import worker.ml.inference as inference
+
+    state = {"etag": "weights-v1", "payload": b"model-weights-v1"}
+    downloads = 0
+
+    def get_weights(_object_key):
+        nonlocal downloads
+        downloads += 1
+        return state["payload"]
+
+    inference._weight_paths.clear()
+    monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
+    monkeypatch.setattr(
+        inference,
+        "stat_object",
+        lambda _object_key: SimpleNamespace(
+            etag=state["etag"], size=len(state["payload"]), version_id=None, last_modified=None
+        ),
+    )
+    monkeypatch.setattr(inference, "get_object_bytes", get_weights)
+
+    first = resolve_weights("model", "v1", "models/model/v1/model.pt")
+    state.update(etag="weights-v2", payload=b"model-weights-v2")
+    second = resolve_weights("model", "v1", "models/model/v1/model.pt")
+
+    assert downloads == 2
+    assert second["weights_checksum"] != first["weights_checksum"]
+    inference._weight_paths.clear()
+
+
+def test_resolve_weights_replaces_corrupt_cache_file(monkeypatch, tmp_path):
+    import worker.ml.inference as inference
+
+    payload = b"valid-model-weights"
+    checksum = hashlib.sha256(payload).hexdigest()
+    cached_path = tmp_path / f"pq-model-{checksum}.pt"
+    cached_path.write_bytes(b"partial")
+
+    inference._weight_paths.clear()
+    monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
+    monkeypatch.setattr(
+        inference,
+        "stat_object",
+        lambda _object_key: SimpleNamespace(
+            etag="weights-v1", size=len(payload), version_id=None, last_modified=None
+        ),
+    )
+    monkeypatch.setattr(inference, "get_object_bytes", lambda _object_key: payload)
+
+    result = resolve_weights("model", "v1", "models/model/v1/model.pt")
+
+    assert result["weights_path"] == str(cached_path)
+    assert cached_path.read_bytes() == payload
+    inference._weight_paths.clear()
+
+
 def test_cv_fallback_provider_returns_canonical_geometry():
     result = run_inference(_solid_bgr(), provider="cv_fallback", max_predictions=12)
     assert result.provider == "cv_fallback"
@@ -90,6 +176,28 @@ def test_cv_fallback_provider_returns_canonical_geometry():
 def test_unknown_provider_fails_clearly():
     with pytest.raises(InferenceError, match="unknown provider"):
         run_inference(_solid_bgr(), provider="not_a_provider")
+
+
+def test_empty_yolo_predictions_use_cv_fallback(monkeypatch):
+    import worker.ml.inference as inference
+
+    monkeypatch.setattr(inference, "run_yolo_segmentation", lambda *args, **kwargs: [])
+
+    result = inference.run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=True)
+
+    assert result.provider == "cv_fallback"
+    assert result.fallback_used is True
+    assert result.requested_provider == "yolo_seg"
+    assert len(result.predictions) >= 1
+
+
+def test_empty_yolo_predictions_without_fallback_fail_clearly(monkeypatch):
+    import worker.ml.inference as inference
+
+    monkeypatch.setattr(inference, "run_yolo_segmentation", lambda *args, **kwargs: [])
+
+    with pytest.raises(InferenceError, match="no predictions and fallback is disabled"):
+        inference.run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=False)
 
 
 @pytest.mark.skipif(HAS_ULTRALYTICS, reason="exercises the missing-ultralytics path")

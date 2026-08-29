@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from urllib3.exceptions import MaxRetryError
 
 from app.models import JobStatus
 from worker.execution import (
@@ -10,6 +11,8 @@ from worker.execution import (
     begin_job,
     complete_job,
     fail_job,
+    is_transient_dependency_error,
+    retry_or_fail,
     safe_error_text,
 )
 
@@ -42,6 +45,15 @@ def test_begin_job_is_idempotent_for_completed_jobs():
     assert job.attempt_count == 3
 
 
+def test_begin_job_supports_export_jobs_without_started_at():
+    job = make_job()
+    del job.started_at
+
+    assert begin_job(job) is True
+    assert job.status == JobStatus.running
+    assert job.attempt_count == 1
+
+
 def test_complete_job_records_finished_at():
     job = make_job(status=JobStatus.running, attempt_count=1)
     complete_job(job)
@@ -67,3 +79,20 @@ def test_safe_error_text_truncates_and_prefixes():
 def test_transient_job_error_is_a_normal_exception():
     with pytest.raises(TransientJobError):
         raise TransientJobError("minio read failed")
+
+
+def test_minio_transport_errors_are_retryable():
+    error = MaxRetryError(None, "http://minio:9000", reason="connection refused")
+    assert is_transient_dependency_error(error) is True
+
+
+def test_retry_or_fail_marks_exhausted_job_failed():
+    error = TransientJobError("transient dependency failure: MaxRetryError")
+    retrying = make_job(status=JobStatus.running, attempt_count=3)
+    exhausted = make_job(status=JobStatus.running, attempt_count=4)
+
+    assert retry_or_fail(retrying, error) is True
+    assert retrying.status == JobStatus.running
+    assert retry_or_fail(exhausted, error) is False
+    assert exhausted.status == JobStatus.failed
+    assert exhausted.finished_at is not None

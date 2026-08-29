@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image
 
 from app.services.image_validation import ImageValidationError, decode_image_metadata
-from app.services.minio_client import get_object_bytes
+from app.services.minio_client import get_object_bytes, stat_object
 from worker.ml.cv_fallback import run_cv_fallback
 from worker.ml.yolo import run_yolo_segmentation
 
@@ -40,7 +40,29 @@ class InferenceResult:
 
 
 _weights_dir = os.environ.get("ML_WEIGHTS_DIR") or tempfile.gettempdir()
-_weight_paths: dict[str, str] = {}
+_weight_paths: dict[str, dict[str, Any]] = {}
+
+
+def _object_signature(obj_stat: Any) -> tuple[str, int, str, str]:
+    """Return the cheap storage identity used to avoid re-downloading weights."""
+    return (
+        str(getattr(obj_stat, "etag", "") or ""),
+        int(getattr(obj_stat, "size", 0) or 0),
+        str(getattr(obj_stat, "version_id", "") or ""),
+        str(getattr(obj_stat, "last_modified", "") or ""),
+    )
+
+
+def _write_weights_atomically(path: str, payload: bytes) -> None:
+    """Publish a complete cache file even if workers write concurrently."""
+    descriptor, temp_path = tempfile.mkstemp(prefix="pq-model-", suffix=".tmp", dir=_weights_dir)
+    try:
+        with os.fdopen(descriptor, "wb") as fh:
+            fh.write(payload)
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.unlink(temp_path)
 
 
 def decode_image_bgr(payload: bytes) -> tuple[np.ndarray, dict]:
@@ -68,18 +90,26 @@ def resolve_weights(model_name: str, model_version: str | None, object_key: str 
     if not object_key:
         return {"weights_path": None, "weights_checksum": None, "identity": f"yolo:{model_name}:{model_version or ''}"}
 
+    signature = _object_signature(stat_object(object_key))
+    cached = _weight_paths.get(object_key)
+    if cached and cached["signature"] == signature and os.path.exists(cached["weights_path"]):
+        return {
+            "weights_path": cached["weights_path"],
+            "weights_checksum": cached["weights_checksum"],
+            "identity": cached["identity"],
+        }
+
     payload = get_object_bytes(object_key)
     checksum = hashlib.sha256(payload).hexdigest()
     identity = f"yolo:{checksum}"
-    path = _weight_paths.get(identity)
-    if path is None or not os.path.exists(path):
-        import uuid
-
-        safe = f"pq-model-{uuid.uuid4().hex[:12]}.pt"
-        path = os.path.join(_weights_dir, safe)
-        with open(path, "wb") as fh:
-            fh.write(payload)
-        _weight_paths[identity] = path
+    path = os.path.join(_weights_dir, f"pq-model-{checksum}.pt")
+    _write_weights_atomically(path, payload)
+    _weight_paths[object_key] = {
+        "signature": signature,
+        "weights_path": path,
+        "weights_checksum": checksum,
+        "identity": identity,
+    }
     return {"weights_path": path, "weights_checksum": checksum, "identity": identity}
 
 
@@ -118,15 +148,18 @@ def run_inference(
                 weights_checksum=weights["weights_checksum"],
             )
             if not predictions:
-                raise InferenceError("empty yolo predictions")
-            return InferenceResult(
-                predictions=predictions,
-                requested_provider=requested,
-                provider="yolo_seg",
-                model_version=model_version,
-                fallback_used=False,
-                duration_ms=int((time.perf_counter() - started) * 1000),
-            )
+                if not allow_fallback:
+                    raise InferenceError("yolo inference returned no predictions and fallback is disabled")
+                fallback_used = True
+            else:
+                return InferenceResult(
+                    predictions=predictions,
+                    requested_provider=requested,
+                    provider="yolo_seg",
+                    model_version=model_version,
+                    fallback_used=False,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                )
         except InferenceError:
             raise
         except Exception as exc:  # noqa: BLE001

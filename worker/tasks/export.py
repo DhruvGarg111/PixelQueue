@@ -16,9 +16,7 @@ import zipfile
 from pathlib import Path
 
 import yaml
-from minio.error import S3Error
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
@@ -27,13 +25,16 @@ from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
 from app.services.minio_client import download_to_file, put_file
 from worker.converters.geometry import geometry_to_coco, geometry_to_yolo_row
-from worker.execution import TransientJobError, begin_job, complete_job, fail_job
+from worker.execution import (
+    TransientJobError,
+    begin_job,
+    complete_job,
+    fail_job,
+    is_transient_dependency_error,
+    retry_or_fail,
+)
 
 settings = get_settings()
-
-
-def _is_transient(exc: Exception) -> bool:
-    return isinstance(exc, (S3Error, OperationalError))
 
 
 def _fetch_image_and_annotation_rows(db, project_id: str):
@@ -81,27 +82,31 @@ def _build_coco_json(image_rows, ann_rows, image_by_id, category_map):
     for img in image_rows:
         int_img_id = image_id_map[str(img["image_id"])]
         suffix = Path(img["object_key"]).suffix or ".jpg"
-        coco["images"].append({
-            "id": int_img_id,
-            "file_name": f"{img['image_id']}{suffix}",
-            "width": img["width"],
-            "height": img["height"],
-        })
+        coco["images"].append(
+            {
+                "id": int_img_id,
+                "file_name": f"{img['image_id']}{suffix}",
+                "width": img["width"],
+                "height": img["height"],
+            }
+        )
 
     ann_id = 1
     for row in ann_rows:
         img = image_by_id[str(row["image_id"])]
         bbox, seg, area = geometry_to_coco(row["geometry_jsonb"], int(img["width"]), int(img["height"]))
         int_img_id = image_id_map[str(row["image_id"])]
-        coco["annotations"].append({
-            "id": ann_id,
-            "image_id": int_img_id,
-            "category_id": category_map[row["label"]],
-            "bbox": bbox,
-            "area": area,
-            "segmentation": [seg] if seg else [],
-            "iscrowd": 0,
-        })
+        coco["annotations"].append(
+            {
+                "id": ann_id,
+                "image_id": int_img_id,
+                "category_id": category_map[row["label"]],
+                "bbox": bbox,
+                "area": area,
+                "segmentation": [seg] if seg else [],
+                "iscrowd": 0,
+            }
+        )
         ann_id += 1
     return coco
 
@@ -198,13 +203,24 @@ def export_dataset(export_id: str) -> None:
                 "export_completed",
                 {"export_id": str(export_job.id), "object_key": object_key},
             )
-        except TransientJobError:
-            db.rollback()
-            raise
         except Exception as exc:  # noqa: BLE001
             db.rollback()
-            if _is_transient(exc):
-                raise TransientJobError(f"transient dependency failure: {type(exc).__name__}") from exc
+            if is_transient_dependency_error(exc):
+                retry_error = TransientJobError(f"transient dependency failure: {type(exc).__name__}")
+                job = db.get(ExportJob, export_id)
+                if not job:
+                    JOB_TOTAL.labels("export", "missing_job").inc()
+                    return
+                if retry_or_fail(job, retry_error):
+                    raise retry_error from exc
+                db.commit()
+                publish_project_event(
+                    job.project_id,
+                    "export_failed",
+                    {"export_id": str(job.id), "error": job.error_text},
+                )
+                JOB_TOTAL.labels("export", "failed").inc()
+                raise retry_error from exc
             job = db.get(ExportJob, export_id)
             if job:
                 fail_job(job, exc)

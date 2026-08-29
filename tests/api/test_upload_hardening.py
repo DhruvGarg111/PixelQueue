@@ -8,6 +8,7 @@ tests/api. Run them with the stack up:
 """
 
 import base64
+import io
 import os
 import struct
 import uuid
@@ -23,12 +24,12 @@ MINIMAL_PNG = base64.b64decode(
 
 
 def api(method: str, path: str, token: str | None = None, payload: dict | None = None, expected: int = 200):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "X-Forwarded-For": f"2001:db8::{uuid.uuid4()}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     response = requests.request(method, f"{API_URL}{path}", json=payload, headers=headers, timeout=30)
     assert response.status_code == expected, f"{method} {path} -> {response.status_code}: {response.text}"
-    if response.headers.get("content-type", "").startswith("application/json"):
+    if response.content and response.headers.get("content-type", "").startswith("application/json"):
         return response.json()
     return response.text
 
@@ -38,9 +39,13 @@ def login(email: str, password: str) -> str:
 
 
 def new_project(admin: str) -> str:
-    project = api("POST", "/api/v1/projects", token=admin, payload={
-        "name": f"upload-harden-{uuid.uuid4().hex[:8]}", "description": "upload hardening fixture",
-    })
+    project = api(
+        "POST",
+        "/api/v1/projects",
+        token=admin,
+        payload={"name": f"upload-harden-{uuid.uuid4().hex[:8]}", "description": "upload hardening fixture"},
+        expected=201,
+    )
     return project["id"]
 
 
@@ -110,7 +115,7 @@ def test_object_keys_are_server_uuid_and_filename_is_metadata_only():
     assert "photo" not in object_key
 
     image = api("POST", f"/api/v1/projects/{project_id}/images/commit-upload", token=admin,
-                payload={"object_key": object_key, "original_filename": "photo.png"})
+                payload={"object_key": object_key, "original_filename": "photo.png"}, expected=201)
     assert image["original_filename"] == "photo.png"
     # Width/height come from the decoded bytes, not the client.
     assert image["width"] == 1 and image["height"] == 1
@@ -125,13 +130,15 @@ def test_committing_same_object_twice_yields_one_image():
 
     object_key = upload_bytes(project_id, admin, "once.png", "image/png", MINIMAL_PNG)
     first = api("POST", f"/api/v1/projects/{project_id}/images/commit-upload", token=admin,
-                payload={"object_key": object_key})
+                payload={"object_key": object_key}, expected=201)
     second = api("POST", f"/api/v1/projects/{project_id}/images/commit-upload", token=admin,
-                 payload={"object_key": object_key})
+                 payload={"object_key": object_key}, expected=201)
 
     assert first["id"] == second["id"]
 
-    queue = api("GET", f"/api/v1/projects/{project_id}/tasks?status=open", token=admin)
+    queue = api("GET", f"/api/v1/projects/{project_id}/tasks?status=open&include_images=1", token=admin)
     assert len(queue) == 1, "duplicate commit must not create a second task"
+    assert queue[0]["image"]["id"] == first["id"]
+    assert queue[0]["image"]["download_url"]
 
     api("DELETE", f"/api/v1/projects/{project_id}", token=admin, expected=204)

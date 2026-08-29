@@ -8,6 +8,7 @@ tests/api. Run them with the stack up:
 """
 
 import os
+from uuid import uuid4
 
 import pytest
 import requests
@@ -16,12 +17,12 @@ API_URL = os.getenv("API_URL", "http://localhost:8000")
 
 
 def api(method: str, path: str, token: str | None = None, payload: dict | None = None, expected: int = 200):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "X-Forwarded-For": f"2001:db8::{uuid4()}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     response = requests.request(method, f"{API_URL}{path}", json=payload, headers=headers, timeout=30)
     assert response.status_code == expected, f"{method} {path} -> {response.status_code}: {response.text}"
-    if response.headers.get("content-type", "").startswith("application/json"):
+    if response.content and response.headers.get("content-type", "").startswith("application/json"):
         return response.json()
     return response.text
 
@@ -47,7 +48,13 @@ def reviewer():
 @pytest.fixture(scope="module")
 def project_data(admin):
     name = unique_project_name()
-    project = api("POST", "/api/v1/projects", token=admin, payload={"name": name, "description": "bulk review fixture"})
+    project = api(
+        "POST",
+        "/api/v1/projects",
+        token=admin,
+        payload={"name": name, "description": "bulk review fixture"},
+        expected=201,
+    )
     # Upload a small PNG so there is an image + task to annotate.
     import base64
 
@@ -60,7 +67,32 @@ def project_data(admin):
                        headers={"Content-Type": "image/png"}, timeout=30)
     assert put.status_code < 300, f"minio put -> {put.status_code}"
     commit = api("POST", f"/api/v1/projects/{project['id']}/images/commit-upload", token=admin,
-                 payload={"object_key": presigned["object_key"], "width": 1, "height": 1})
+                 payload={"object_key": presigned["object_key"], "width": 1, "height": 1}, expected=201)
+    bundle = api("GET", f"/api/v1/images/{commit['id']}/annotations", token=admin)
+    api(
+        "PUT",
+        f"/api/v1/images/{commit['id']}/annotations",
+        token=admin,
+        payload={
+            "expected_revision": bundle["revision"],
+            "annotations": [
+                {
+                    "label": "pixel",
+                    "geometry": {"type": "bbox", "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+                    "source": "manual",
+                    "status": "draft",
+                    "confidence": None,
+                },
+                {
+                    "label": "corner",
+                    "geometry": {"type": "bbox", "x": 0.5, "y": 0.5, "w": 0.2, "h": 0.2},
+                    "source": "manual",
+                    "status": "draft",
+                    "confidence": None,
+                },
+            ],
+        },
+    )
     yield {"project_id": project["id"], "image_id": commit["id"], "token": admin}
     api("DELETE", f"/api/v1/projects/{project['id']}", token=admin, expected=204)
 
@@ -83,8 +115,7 @@ def test_bulk_review_requires_reviewer_role(admin, project_data):
 
 def test_bulk_review_approves_and_advances_revision(admin, project_data):
     bundle = api("GET", f"/api/v1/images/{project_data['image_id']}/annotations", token=admin)
-    if not bundle["annotations"]:
-        pytest.skip("fixture produced no annotations on this stack")
+    assert len(bundle["annotations"]) == 2
 
     revision_before = bundle["revision"]
     items = [{"annotation_id": a["id"], "action": "approve", "comment": "bulk ok"} for a in bundle["annotations"]]

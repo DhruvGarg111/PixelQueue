@@ -1,5 +1,4 @@
 from fastapi.testclient import TestClient
-import pytest
 from unittest.mock import MagicMock
 from app.main import app
 from app.api.deps import get_db, get_current_user

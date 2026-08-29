@@ -12,9 +12,6 @@ backoff and jitter; validation and inference failures never retry.
 
 from __future__ import annotations
 
-from minio.error import S3Error
-from sqlalchemy.exc import OperationalError
-
 from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models import AutoLabelJob, Image, MLModel
@@ -22,14 +19,17 @@ from app.services.annotations import apply_auto_label_revision
 from app.services.celery_app import celery_app
 from app.services.events import publish_project_event
 from app.services.minio_client import get_object_bytes
-from worker.execution import TransientJobError, begin_job, complete_job, fail_job
-from worker.ml.inference import InferenceError, decode_image_bgr, run_inference
+from worker.execution import (
+    TransientJobError,
+    begin_job,
+    complete_job,
+    fail_job,
+    is_transient_dependency_error,
+    retry_or_fail,
+)
+from worker.ml.inference import decode_image_bgr, run_inference
 
 settings = get_settings()
-
-
-def _is_transient(exc: Exception) -> bool:
-    return isinstance(exc, (S3Error, OperationalError))
 
 
 @celery_app.task(
@@ -111,14 +111,25 @@ def auto_label_image(job_id: str) -> None:
                     "applied": applied,
                 },
             )
-        except TransientJobError:
-            db.rollback()
-            raise
         except Exception as exc:  # noqa: BLE001
             db.rollback()
-            if _is_transient(exc):
-                # DB/MinIO hiccup: retry with backoff + jitter.
-                raise TransientJobError(f"transient dependency failure: {type(exc).__name__}") from exc
+            if is_transient_dependency_error(exc):
+                retry_error = TransientJobError(f"transient dependency failure: {type(exc).__name__}")
+                job = db.get(AutoLabelJob, job_id)
+                if not job:
+                    JOB_TOTAL.labels("auto_label", "missing_job").inc()
+                    return
+                if retry_or_fail(job, retry_error):
+                    # Celery's autoretry wrapper applies bounded backoff and jitter.
+                    raise retry_error from exc
+                db.commit()
+                publish_project_event(
+                    job.project_id,
+                    "auto_label_failed",
+                    {"job_id": str(job.id), "image_id": str(job.image_id), "error": job.error_text},
+                )
+                JOB_TOTAL.labels("auto_label", "failed").inc()
+                raise retry_error from exc
             job = db.get(AutoLabelJob, job_id)
             if job:
                 fail_job(job, exc)
@@ -126,7 +137,7 @@ def auto_label_image(job_id: str) -> None:
                 publish_project_event(
                     job.project_id,
                     "auto_label_failed",
-                    {"job_id": str(job.id), "error": job.error_text},
+                    {"job_id": str(job.id), "image_id": str(job.image_id), "error": job.error_text},
                 )
             JOB_TOTAL.labels("auto_label", "failed").inc()
             raise
