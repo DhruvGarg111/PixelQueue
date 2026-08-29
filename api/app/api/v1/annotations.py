@@ -25,7 +25,6 @@ from app.schemas.image import ImageResponse
 from app.schemas.jobs import AutoLabelCreateResponse
 from app.services.annotations import (
     RevisionConflictError,
-    apply_auto_label_revision,
     bulk_review_annotations,
     get_current_annotations,
     review_annotation,

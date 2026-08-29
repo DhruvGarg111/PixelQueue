@@ -7,7 +7,6 @@ from app.api.deps import get_current_user, require_project_role
 from app.db.session import get_db
 from app.models import ExportFormat, ExportJob, JobStatus, ProjectRole, User
 from app.schemas.jobs import ExportCreateRequest, ExportJobResponse
-from app.services.events import publish_project_event
 from app.services.jobs import DispatchFailedError, create_and_dispatch_job
 from app.services.minio_client import presign_get
 

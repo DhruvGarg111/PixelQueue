@@ -389,7 +389,7 @@ async def google_callback(
 
         return redirect_response
 
-    except Exception as e:
+    except Exception:
         logger.exception("Google OAuth callback failed")
         db.rollback()
         return oauth_error_redirect("google_auth_failed")

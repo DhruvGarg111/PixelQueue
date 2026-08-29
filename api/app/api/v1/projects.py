@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_project_role
 from app.core.security import normalize_email
 from app.db.session import get_db
-from app.models import Project, ProjectMembership, ProjectRole, Task, TaskStatus, User
-from app.schemas.image import TaskResponse
+from app.models import Image, Project, ProjectMembership, ProjectRole, Task, TaskStatus, User
+from app.schemas.image import ImageResponse, TaskResponse, TaskStatsResponse
 from app.schemas.project import (
     MembershipResponse,
     MembershipUpsertRequest,
@@ -16,6 +16,7 @@ from app.schemas.project import (
     ProjectResponse,
 )
 from app.services.audit import write_audit_log
+from app.services.minio_client import presign_get
 
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -27,7 +28,8 @@ def create_project(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ProjectResponse:
-    # ⚡ Bolt Optimization: Generate UUID upfront to avoid db.flush() overhead, but restore flush before write_audit_log to prevent ForeignKeyViolation.
+    # The UUID is generated up front so SQLAlchemy does not flush to get one.
+    # A flush still happens before write_audit_log so its FK (project) exists.
     project_id = uuid4()
     project = Project(id=project_id, name=payload.name, description=payload.description, created_by=current_user.id)
     db.add(project)
@@ -242,18 +244,20 @@ def upsert_membership(
 def list_tasks(
     project_id: UUID,
     status_filter: str | None = Query(default=None, alias="status"),
+    image_limit: int = Query(default=0, alias="include_images", ge=0, le=50),
+    result_limit: int = Query(default=200, alias="limit", ge=1, le=200),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[TaskResponse]:
     require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
-    query = db.query(Task).filter(Task.project_id == project_id)
+    query = db.query(Task, Image).join(Image, Image.id == Task.image_id).filter(Task.project_id == project_id)
     if status_filter:
         try:
             parsed_status = TaskStatus(status_filter)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid task status") from exc
         query = query.filter(Task.status == parsed_status)
-    tasks = query.order_by(Task.updated_at.desc()).limit(200).all()
+    tasks = query.order_by(Task.updated_at.desc()).limit(result_limit).all()
     return [
         TaskResponse(
             id=t.id,
@@ -263,7 +267,46 @@ def list_tasks(
             assigned_to=t.assigned_to,
             created_at=t.created_at,
             updated_at=t.updated_at,
-            image=None,
+            image=(
+                ImageResponse(
+                    id=image.id,
+                    project_id=image.project_id,
+                    object_key=image.object_key,
+                    original_filename=image.original_filename,
+                    width=image.width,
+                    height=image.height,
+                    checksum=image.checksum,
+                    annotation_revision=image.annotation_revision,
+                    uploaded_by=image.uploaded_by,
+                    created_at=image.created_at,
+                    download_url=presign_get(image.object_key),
+                )
+                if index < image_limit
+                else None
+            ),
         )
-        for t in tasks
+        for index, (t, image) in enumerate(tasks)
     ]
+
+
+@router.get("/{project_id}/task-stats", response_model=TaskStatsResponse)
+def get_task_stats(
+    project_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskStatsResponse:
+    require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
+    rows = (
+        db.query(Task.status, func.count(Task.id))
+        .filter(Task.project_id == project_id)
+        .group_by(Task.status)
+        .all()
+    )
+    counts = {task_status.value: int(count) for task_status, count in rows}
+    return TaskStatsResponse(
+        total=sum(counts.values()),
+        open=counts.get(TaskStatus.open.value, 0),
+        in_progress=counts.get(TaskStatus.in_progress.value, 0),
+        in_review=counts.get(TaskStatus.in_review.value, 0),
+        done=counts.get(TaskStatus.done.value, 0),
+    )

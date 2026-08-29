@@ -3,7 +3,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from passlib.context import CryptContext
 
 from app.core.config import get_settings
@@ -81,6 +82,6 @@ def decode_token(token: str, expected_type: Literal["access", "refresh"] | None 
     payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
     token_type = payload.get("type")
     if expected_type and token_type != expected_type:
-        raise JWTError("invalid token type")
+        raise PyJWTError("invalid token type")
     return payload
 

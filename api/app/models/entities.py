@@ -210,6 +210,7 @@ class AutoLabelJob(Base):
     image_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("images.id", ondelete="CASCADE"), nullable=False)
     model_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("ml_models.id", ondelete="SET NULL"), nullable=True)
     status: Mapped[JobStatus] = mapped_column(Enum(JobStatus, name="auto_label_job_status_enum"), nullable=False, default=JobStatus.queued)
+    base_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_jsonb: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

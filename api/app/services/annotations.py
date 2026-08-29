@@ -4,7 +4,7 @@ Every mutation of annotation state (manual saves, auto-label results,
 single and bulk reviews) goes through this module so the revision
 semantics, task transitions, and audit records stay consistent:
 
-- `annotations` rows are never deleted during a save; each save inserts
+- `annotations` rows are never deleted during a write; each write inserts
   a complete new set at `current + 1` and advances
   `image.annotation_revision`. The current set is the rows where
   `annotation.revision = image.annotation_revision`.
@@ -69,17 +69,25 @@ def _task_after_save(db: Session, image_id, actor: User) -> None:
         task.assigned_to = actor.id
 
 
-def _task_after_review(db: Session, image_id, *, rejected: bool) -> None:
-    task = db.query(Task).filter(Task.image_id == image_id).one_or_none()
+def _task_after_review(db: Session, image: Image, *, rejected: bool) -> None:
+    task = db.query(Task).filter(Task.image_id == image.id).one_or_none()
     if not task:
         return
-    image_annotations = db.query(Annotation).filter(Annotation.image_id == image_id).all()
+    image_annotations = (
+        db.query(Annotation)
+        .filter(
+            Annotation.image_id == image.id,
+            Annotation.revision == image.annotation_revision,
+        )
+        .all()
+    )
     if image_annotations and all(a.status == AnnotationStatus.approved for a in image_annotations):
         task.status = TaskStatus.done
-    elif rejected:
+    elif rejected or any(a.status == AnnotationStatus.rejected for a in image_annotations):
         # Rejected work returns to the annotation queue for rework.
         task.status = TaskStatus.in_progress
-        task.assigned_to = None
+        if rejected:
+            task.assigned_to = None
     else:
         task.status = TaskStatus.in_review
 
@@ -103,7 +111,10 @@ def _insert_annotation_rows(
             label=item.label,
             geometry_jsonb=item.geometry.model_dump(mode="json"),
             source=source_override or AnnotationSource(item.source),
-            status=AnnotationStatus(item.status),
+            # Review state is server-owned; manual saves always re-enter the
+            # queue as draft. Approve/reject is only available through the
+            # reviewer endpoints below.
+            status=AnnotationStatus.draft,
             confidence=item.confidence,
             created_by=actor.id,
             updated_by=actor.id,
@@ -123,6 +134,58 @@ def _insert_annotation_rows(
         )
         inserted.append(annotation)
     return inserted
+
+
+def _copy_current_annotation_rows(
+    db: Session,
+    *,
+    image: Image,
+    revision: int,
+    current_rows: list[Annotation],
+    actor: User,
+    status_overrides: dict,
+) -> dict:
+    """Copy a complete current bundle into a new revision.
+
+    Review writes are snapshots, just like manual saves. Keeping every row
+    in the new revision prevents an individual or partial bulk review from
+    making untouched annotations disappear from the current bundle.
+    """
+    copied = {}
+    changed_at = _now()
+    for current in current_rows:
+        status = status_overrides.get(current.id, current.status)
+        changed = current.id in status_overrides
+        annotation_id = uuid4()
+        annotation = Annotation(
+            id=annotation_id,
+            project_id=image.project_id,
+            image_id=image.id,
+            label=current.label,
+            geometry_jsonb=current.geometry_jsonb,
+            source=current.source,
+            status=status,
+            confidence=current.confidence,
+            created_by=current.created_by,
+            updated_by=actor.id if changed else current.updated_by,
+            revision=revision,
+            created_at=current.created_at,
+            updated_at=changed_at if changed else current.updated_at,
+        )
+        db.add(annotation)
+        db.add(
+            AnnotationVersion(
+                annotation_id=annotation_id,
+                revision=revision,
+                geometry_jsonb=annotation.geometry_jsonb,
+                label=annotation.label,
+                source=annotation.source,
+                status=annotation.status,
+                changed_by=actor.id,
+            )
+        )
+        copied[current.id] = annotation
+    return copied
 
 
 def get_current_annotations(db: Session, image_id) -> list[Annotation]:
@@ -194,7 +257,8 @@ def apply_auto_label_revision(
     written, so automatic work can never overwrite newer manual work.
 
     Idempotent: a job that is already completed returns unchanged.
-    Returns (job, applied).
+    The caller owns the transaction boundary so predictions and final job
+    metadata can be committed atomically. Returns (job, applied).
     """
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="auto-label job not found")
@@ -208,7 +272,6 @@ def apply_auto_label_revision(
         job.status = JobStatus.completed
         job.result_jsonb = {**job.result_jsonb, "applied": False, "stale": True}
         job.finished_at = _now()
-        db.commit()
         return job, False
 
     new_revision = int(image.annotation_revision) + 1
@@ -258,7 +321,6 @@ def apply_auto_label_revision(
     job.status = JobStatus.completed
     job.result_jsonb = {**job.result_jsonb, "applied": True, "stale": False, "count": len(inserted)}
     job.finished_at = _now()
-    db.commit()
     return job, True
 
 
@@ -271,46 +333,49 @@ def review_annotation(
     actor: User,
     image: Image | None = None,
 ) -> Annotation:
-    """Review a single annotation, advancing the image revision once.
+    """Review a single annotation in a complete new image revision.
 
     Rejects reviews of annotations that are no longer part of the
-    image's current revision (HTTP 409).
+    image's current revision (HTTP 409). Untouched annotations are copied
+    into the new revision so one review cannot hide the rest of the bundle.
     """
-    annotation = (
-        db.query(Annotation)
-        .filter(Annotation.id == annotation_id)
-        .with_for_update()
-        .one_or_none()
-    )
+    annotation = db.query(Annotation).filter(Annotation.id == annotation_id).one_or_none()
     if not annotation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="annotation not found")
 
-    require_project_role(db, actor, annotation.project_id, min_role=ProjectRole.reviewer)
-
     if image is None:
         image = _lock_image(db, annotation.image_id)
-    if int(annotation.revision) != int(image.annotation_revision):
+
+    require_project_role(db, actor, image.project_id, min_role=ProjectRole.reviewer)
+    current_rows = (
+        db.query(Annotation)
+        .filter(
+            Annotation.image_id == image.id,
+            Annotation.revision == image.annotation_revision,
+        )
+        .with_for_update()
+        .all()
+    )
+    current_by_id = {row.id: row for row in current_rows}
+    annotation = current_by_id.get(annotation_id)
+    if annotation is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="annotation belongs to an outdated revision",
         )
 
     new_revision = int(image.annotation_revision) + 1
-    annotation.status = AnnotationStatus.approved if action == "approve" else AnnotationStatus.rejected
-    annotation.updated_by = actor.id
-    annotation.revision = new_revision
-    image.annotation_revision = new_revision
-    db.add(
-        AnnotationVersion(
-            annotation_id=annotation.id,
-            revision=new_revision,
-            geometry_jsonb=annotation.geometry_jsonb,
-            label=annotation.label,
-            source=annotation.source,
-            status=annotation.status,
-            changed_by=actor.id,
-        )
+    reviewed_status = AnnotationStatus.approved if action == "approve" else AnnotationStatus.rejected
+    copied = _copy_current_annotation_rows(
+        db,
+        image=image,
+        revision=new_revision,
+        current_rows=current_rows,
+        actor=actor,
+        status_overrides={annotation.id: reviewed_status},
     )
+    reviewed = copied[annotation.id]
+    image.annotation_revision = new_revision
     db.add(
         ReviewAction(
             annotation_id=annotation.id,
@@ -320,7 +385,7 @@ def review_annotation(
         )
     )
 
-    _task_after_review(db, image.id, rejected=action == "reject")
+    _task_after_review(db, image, rejected=action == "reject")
     write_audit_log(
         db,
         actor_id=actor.id,
@@ -328,11 +393,16 @@ def review_annotation(
         entity_type="annotation",
         entity_id=annotation.id,
         action=f"annotation_{action}",
-        payload={"comment": comment},
+        payload={
+            "comment": comment,
+            "previous_annotation_id": str(annotation.id),
+            "current_annotation_id": str(reviewed.id),
+            "revision": new_revision,
+        },
     )
     db.commit()
-    db.refresh(annotation)
-    return annotation
+    db.refresh(reviewed)
+    return reviewed
 
 
 def bulk_review_annotations(
@@ -343,16 +413,15 @@ def bulk_review_annotations(
 ) -> list[Annotation]:
     """Review up to 200 annotations of one image in a single transaction.
 
-    All annotations must belong to the same image; the image revision
-    advances exactly once and the task transitions once.
+    All annotations must belong to the same image; the complete current
+    bundle is copied, selected statuses are changed, and the image revision
+    advances exactly once with one task transition.
     """
     annotation_ids = [item.annotation_id for item in items]
-    rows = (
-        db.query(Annotation)
-        .filter(Annotation.id.in_(annotation_ids))
-        .with_for_update()
-        .all()
-    )
+    if len(set(annotation_ids)) != len(annotation_ids):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="duplicate annotation ids are not allowed")
+
+    rows = db.query(Annotation).filter(Annotation.id.in_(annotation_ids)).all()
     if len(rows) != len(annotation_ids):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -373,41 +442,54 @@ def bulk_review_annotations(
 
     image = _lock_image(db, image_id)
 
-    item_by_id = {item.annotation_id: item for item in items}
-    rejected = False
-    for annotation in rows:
-        if int(annotation.revision) != int(image.annotation_revision):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="annotation belongs to an outdated revision",
-            )
-        item = item_by_id[annotation.id]
-        annotation.status = AnnotationStatus.approved if item.action == "approve" else AnnotationStatus.rejected
-        annotation.updated_by = actor.id
-        if item.action == "reject":
-            rejected = True
-        db.add(
-            AnnotationVersion(
-                annotation_id=annotation.id,
-                revision=image.annotation_revision + 1,
-                geometry_jsonb=annotation.geometry_jsonb,
-                label=annotation.label,
-                source=annotation.source,
-                status=annotation.status,
-                changed_by=actor.id,
-            )
+    current_rows = (
+        db.query(Annotation)
+        .filter(
+            Annotation.image_id == image.id,
+            Annotation.revision == image.annotation_revision,
         )
+        .with_for_update()
+        .all()
+    )
+    current_by_id = {row.id: row for row in current_rows}
+    item_by_id = {item.annotation_id: item for item in items}
+    if any(annotation_id not in current_by_id for annotation_id in annotation_ids):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="annotation belongs to an outdated revision",
+        )
+
+    new_revision = int(image.annotation_revision) + 1
+    status_overrides = {
+        annotation_id: AnnotationStatus.approved if item.action == "approve" else AnnotationStatus.rejected
+        for annotation_id, item in item_by_id.items()
+    }
+    copied = _copy_current_annotation_rows(
+        db,
+        image=image,
+        revision=new_revision,
+        current_rows=current_rows,
+        actor=actor,
+        status_overrides=status_overrides,
+    )
+    reviewed = []
+    rejected = False
+    for annotation_id in annotation_ids:
+        item = item_by_id[annotation_id]
+        annotation = copied[annotation_id]
+        rejected = rejected or item.action == "reject"
         db.add(
             ReviewAction(
-                annotation_id=annotation.id,
+                annotation_id=current_by_id[annotation_id].id,
                 reviewer_id=actor.id,
                 action=item.action,
                 comment=item.comment,
             )
         )
+        reviewed.append(annotation)
 
-    image.annotation_revision = int(image.annotation_revision) + 1
-    _task_after_review(db, image.id, rejected=rejected)
+    image.annotation_revision = new_revision
+    _task_after_review(db, image, rejected=rejected)
     write_audit_log(
         db,
         actor_id=actor.id,
@@ -418,6 +500,6 @@ def bulk_review_annotations(
         payload={"count": len(rows), "revision": image.annotation_revision},
     )
     db.commit()
-    for annotation in rows:
+    for annotation in reviewed:
         db.refresh(annotation)
-    return rows
+    return reviewed

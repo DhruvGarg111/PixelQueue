@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError
+from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -51,7 +51,7 @@ def get_current_user(
     try:
         payload = decode_token(token, expected_type="access")
         subject = payload.get("sub")
-    except JWTError as exc:
+    except PyJWTError as exc:
         raise _auth_error() from exc
     if not subject:
         raise _auth_error()

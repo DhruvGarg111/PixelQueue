@@ -49,3 +49,11 @@ class TaskResponse(BaseModel):
     updated_at: datetime
     image: ImageResponse | None = None
 
+
+class TaskStatsResponse(BaseModel):
+    total: int
+    open: int
+    in_progress: int
+    in_review: int
+    done: int
+
