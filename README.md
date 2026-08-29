@@ -1,201 +1,359 @@
-<div align="center">
+# PixelQueue
 
-<!-- Modern Minimalist Header -->
-<img src="https://raw.githubusercontent.com/tandpfun/skill-icons/main/icons/React-Dark.svg" height="42" style="margin: 0 8px;"/>
-<img src="https://raw.githubusercontent.com/tandpfun/skill-icons/main/icons/Vite-Dark.svg" height="42" style="margin: 0 8px;"/> 
-<img src="https://raw.githubusercontent.com/tandpfun/skill-icons/main/icons/FastAPI.svg" height="42" style="margin: 0 8px;"/>
-<img src="https://raw.githubusercontent.com/tandpfun/skill-icons/main/icons/PostgreSQL-Dark.svg" height="42" style="margin: 0 8px;"/>
-<img src="https://raw.githubusercontent.com/tandpfun/skill-icons/main/icons/Docker.svg" height="42" style="margin: 0 8px;"/>
+PixelQueue is a self-hosted collaborative image-annotation platform for small
+vision teams. Upload images, draw bounding boxes or polygons, review work with
+role-based permissions, and export approved annotations as COCO or YOLO data.
 
-<br/><br/>
+## Features
 
-<h1 align="center" style="border-bottom: none; margin-bottom: 0;"><strong>[ PIXEL :: QUEUE ]</strong></h1>
-<p align="center" style="font-family: monospace; color: #8B5CF6; letter-spacing: 0.1em; font-size: 14px;">VISION INTELLIGENCE INFRASTRUCTURE</p>
+- Email/password authentication with HTTP-only cookie sessions, refresh-token
+  rotation, CSRF protection, rate limiting, and optional Google OAuth.
+- Projects with admin, reviewer, and annotator memberships.
+- Multi-image uploads with server-side byte inspection, Pillow decoding limits,
+  checksums, duplicate-commit protection, and server-generated object keys.
+- Annotation of bounding boxes and polygons on a zoomable Konva canvas, with
+  autosave, undo/redo, revision history, and explicit conflict handling.
+- Optional YOLO segmentation auto-labeling in the Celery worker, with an
+  explicitly reported OpenCV fallback.
+- Review queues, per-annotation decisions, bounded bulk review, audit logging,
+  and revision-safe writes.
+- COCO JSON and YOLO TXT exports containing only approved annotations from the
+  current image revisions.
+- Project-scoped SSE lifecycle events for auto-label and export jobs. Events
+  are best-effort hints; the frontend re-fetches authoritative API state.
+- Light Clean Violet React interface with project dashboard, annotation
+  workspace, review queue, export history, responsive layout, and accessible
+  Radix-based UI primitives.
 
-<a href="https://git.io/typing-svg">
-  <img src="https://readme-typing-svg.herokuapp.com?font=JetBrains+Mono&weight=600&size=20&pause=1000&color=06B6D4&center=true&vCenter=true&width=600&height=40&lines=SYS.RDY%3A+Asynchronous+Workloads;COORD.X%3A+Zero-Defect+Annotations;NET.TX%3A+Seamless+Collaboration;MEM.VOL%3A+Multi-Model+AI+Pipelines" alt="Typing SVG" />
-</a>
+## Architecture
 
-<p align="center">
-  <em>A high-performance, dark-themed control panel for human-in-the-loop AI annotation, powered by decoupled ML microservices and robust task queues.</em>
-</p>
+~~~
+Browser (React + Vite + Konva + Zustand)
+        | REST / SSE with cookie sessions
+        v
+frontend (Nginx) ---> api (FastAPI + Alembic)
+                         |       |       |
+                         v       v       v
+                    postgres   redis   minio
+                         ^       |
+                         |       v
+                         +--- worker (Celery + in-process ML)
+~~~
 
-<p align="center">
-  <img alt="License" src="https://img.shields.io/badge/License-MIT-0F172A?style=flat-square&logoColor=white&labelColor=020617&color=3B82F6" />
-  <img alt="Docker" src="https://img.shields.io/badge/Orchestration-Docker_Compose-0F172A?style=flat-square&logo=docker&logoColor=06B6D4&labelColor=020617&color=0F172A" />
-  <img alt="Frontend" src="https://img.shields.io/badge/UI-Vite_React-0F172A?style=flat-square&logo=react&logoColor=06B6D4&labelColor=020617&color=0F172A" />
-  <img alt="Backend" src="https://img.shields.io/badge/API-FastAPI-0F172A?style=flat-square&logo=fastapi&logoColor=009688&labelColor=020617&color=0F172A" />
-  <img alt="Workers" src="https://img.shields.io/badge/Workers-Celery-0F172A?style=flat-square&logoColor=8B5CF6&labelColor=020617&color=0F172A" />
-  <a href="https://deepwiki.com/DhruvGarg111/PixelQueue"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
-</p>
+The Docker Compose stack contains six long-running services and one
+short-lived initializer:
 
-<p align="center">
-  <a href="#-core-architecture"><b>Architecture</b></a> &nbsp;&bull;&nbsp;
-  <a href="#-infrastructure-setup"><b>Setup</b></a> &nbsp;&bull;&nbsp;
-  <a href="#-feature-matrix"><b>Features</b></a> &nbsp;&bull;&nbsp;
-  <a href="#-ml-operations"><b>MLOps</b></a>
-</p>
+| Service | Responsibility |
+| --- | --- |
+| frontend | Serves the production Vite build through Nginx. |
+| api | FastAPI REST/SSE API, authentication, authorization, uploads, job dispatch, and migrations. |
+| worker | Celery auto-label and export tasks; ML inference runs in this process. |
+| postgres | Authoritative users, projects, annotations, revisions, jobs, and audit state. |
+| redis | Celery broker/result backend and best-effort project event bus. |
+| minio | S3-compatible storage for images, model weights, and export archives. |
+| minio-init | Creates and locks the configured MinIO bucket idempotently, then exits. |
 
-</div>
+There is no standalone ML service, bootstrap container, or database init-script
+mount. The schema is managed only by Alembic, and demo data is created by the
+one-off seed command below.
 
----
+## Run the project with Docker
 
-## ⚡ Feature Matrix
+This is the supported end-to-end local workflow. It runs the API, worker,
+frontend, database, queue, and object store together.
 
-PixelQueue embraces a strictly minimal, tech-forward aesthetic. It removes UX bottlenecks with pure speed, ditching heavy animations for instantaneous, DOM-optimized rendering.
+### Prerequisites
 
-| Capability | Module | Description |
-| :--- | :--- | :--- |
-| **Role-Based RBAC** | `Auth` | First-party register/login with secure cookie sessions, plus project-level `admin`, `reviewer`, and `annotator` roles. |
-| **Asynchronous ML** | `Celery Worker` | Non-blocking AI auto-labeling via PyTorch & Ultralytics integrations (YOLO/SAM). |
-| **Human-in-the-Loop** | `Review Queue` | Imperative approval circuits. QA pipelines ensure 100% ground-truth validity. |
-| **Format Compilers** | `Export Engine` | Distills annotation geometry into normalized `COCO JSON` and `YOLO txt` structures in seconds. |
-| **Zero-Latency UI** | `Canvas Renderer` | Hardware-accelerated React-Konva staging. Zero-bloat OLED-optimized dark interface. |
+- Git.
+- Docker Desktop (or Docker Engine) with Docker Compose v2.
+- Node.js 20+ only if you will run the frontend outside its container.
+- Python 3.11+ only if you will run tests or project scripts on the host.
 
-<br/>
+### Step 1: Clone and enter the repository
 
-## 🏗️ Core Architecture
-
-A highly decoupled, event-driven topology. The monolithic backend worker has been strictly partitioned into localized domains (`tasks/`, `converters/`) allowing infinite horizontal scaling of inference nodes.
-
-```mermaid
-graph TD
-    %% Styling
-    classDef client fill:#020617,stroke:#3B82F6,stroke-width:1px,color:#fff
-    classDef proxy fill:#0F172A,stroke:#06B6D4,stroke-width:1px,color:#fff
-    classDef backend fill:#0F172A,stroke:#8B5CF6,stroke-width:1px,color:#fff
-    classDef worker fill:#111827,stroke:#10B981,stroke-width:1px,color:#fff
-
-    Client[💻 Web Client<br/>React / Vite]:::client
-    Nginx[🌐 API Gateway<br/>NGINX]:::proxy
-
-    API[⚡ Core REST API<br/>FastAPI]:::backend
-    DB[(🐘 Primary DB<br/>PostgreSQL)]:::backend
-    Broker[[🟥 Message Bus<br/>Redis]]:::backend
-    Storage{{🪣 Blob Store<br/>MinIO}}:::backend
-
-    WorkerX[🤖 Inference Node A<br/>auto-label.py]:::worker
-    WorkerY[📦 Compiler Node B<br/>export.py]:::worker
-
-    Client -->|HTTP / WSS| Nginx
-    Nginx -->|Proxy| API
-
-    API -->|Read/Write| DB
-    API -->|Dispatch| Broker
-    API -->|Presigned URLs| Storage
-    
-    Broker -->|Consume| WorkerX
-    Broker -->|Consume| WorkerY
-
-    WorkerX -->|Read Weights| Storage
-    WorkerY -->|Write Zips| Storage
-    WorkerX -.->|Sync State| DB
-    WorkerY -.->|Sync State| DB
-```
-
-<br/>
-
-## 📋 Prerequisites
-
-Before running the infrastructure, ensure you have the following installed on your host machine:
-
-| Tool | Recommended Version | Purpose |
-|---|---|---|
-| **Docker** | `24.0.0+` | Container runtime engine |
-| **Docker Compose** | `v2.20.0+` | Orchestration tool |
-| **Node.js** | `v20.x` (LTS) | Frontend development |
-| **Python** | `3.11` or `3.12` | Backend API and Celery workers |
-
----
-
-## 🚀 Infrastructure Setup
-
-Bootstrapping the entire constellation of microservices requires only Docker.
-
-> [!IMPORTANT]
-> Ensure ports `8000`, `5173`, `9000`, and `5432` are open on your host machine.
-
-```bash
-# 1. Clone & initialize environment
-git clone https://github.com/DhruvGarg111/PixelQueue.git
+~~~bash
+git clone <repository-url>
 cd PixelQueue
+~~~
+
+If the repository is already checked out, run all remaining commands from its
+root directory.
+
+### Step 2: Create the local environment file
+
+PowerShell:
+
+~~~powershell
+Copy-Item .env.example .env
+~~~
+
+macOS/Linux:
+
+~~~bash
 cp .env.example .env
+~~~
 
-# 2. Compile and detach all containers
+The example values are suitable for local development only. Do not use the
+default passwords or placeholder JWT secret in a shared or production
+environment. Google OAuth is optional; leave its variables empty to disable it.
+
+### Step 3: Validate the Compose configuration
+
+~~~bash
+docker compose config --quiet
+~~~
+
+This catches malformed YAML and missing environment substitutions before any
+container is started.
+
+### Step 4: Build and start the complete stack
+
+~~~bash
 docker compose up -d --build
+~~~
 
-# 3. Inject initial DB schemas, required buckets, and root users
-docker compose --profile tools run --rm bootstrap
-```
+The first worker build can take longer because it installs the pinned CPU-only
+PyTorch and headless Ultralytics dependencies. The API runs
+alembic upgrade head before it starts serving requests.
 
-### 🔑 Configure Google OAuth (Optional)
+### Step 5: Confirm that services are healthy
 
-If you want the "Continue with Google" login to work, you must provide your own credentials:
-1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a new project.
-2. Under **APIs & Services > Credentials**, create a new **OAuth client ID** (Web application type).
-3. Add `http://localhost:5173` to Authorized JavaScript origins.
-4. Set the **Authorized redirect URI** exactly to: `http://localhost:8000/api/v1/auth/google/callback`.
-5. Open your `.env` file and fill in the credentials:
-   ```env
-   GOOGLE_CLIENT_ID=your-client-id-here.apps.googleusercontent.com
-   GOOGLE_CLIENT_SECRET=your-client-secret-here
-   ```
+~~~bash
+docker compose ps
+~~~
 
-### 📡 Telemetry & Access
+Check the API readiness endpoint:
 
-| Intranet Target | Port Bind | Responsibility |
-| :--- | :--- | :--- |
-| **Control Panel UI** | `localhost:5173` | The primary frontend interface. |
-| **API Swagger Docs** | `localhost:8000/docs` | Live OpenAPI schema for integration testing. |
-| **MinIO Console** | `localhost:9001` | S3-compatible bucket explorer. |
+PowerShell:
 
----
+~~~powershell
+curl.exe http://localhost:8000/readyz
+~~~
 
-## 👤 RBAC Personas
+macOS/Linux:
 
-Running the bootstrap script automatically provisions three demo profiles for local development and test workflows. Production onboarding is now self-serve through the register flow in the app.
+~~~bash
+curl http://localhost:8000/readyz
+~~~
 
-| Rank | Identifier | System Key (Pass) | Capabilities |
-| :--- | :--- | :--- | :--- |
-| `[ADMIN]` | `admin@example.com` | `admin123` | Global R/W. Cross-project administration, user assignment, pipeline triggering. |
-| `[REVIEWER]` | `reviewer@example.com` | `reviewer123` | Queue isolation. Finalize or reject annotation tasks. |
-| `[ANNOTATOR]`| `annotator@example.com` | `annotator123` | Self-serve project creation, canvas interaction, and ML-assisted annotation. |
+Expected response:
 
----
+~~~json
+{"ok":true}
+~~~
 
-## 🧭 Documentation Hub
+The frontend container waits for the API health check. If a service is still
+starting, wait a few seconds and run docker compose ps again.
 
-We maintain comprehensive, developer-grade manuals inside the `/docs` directory. For a complete list of documents, refer to the [Documentation Index](docs/INDEX.md).
+### Step 6: Seed demo users and a project (optional)
 
-*   **Setup Guides**: [Local Setup & Getting Started](docs/ops/local-setup.md) | [Environment Variables Reference](docs/ops/environment-variables.md)
-*   **Architecture & Security**: [Overview](docs/architecture/overview.md) | [Data Flow Sequence](docs/architecture/data-flow.md) | [RBAC Model](docs/architecture/rbac.md)
-*   **API Reference (v1)**: [Authentication](docs/api/v1/authentication.md) | [Annotations](docs/api/v1/annotations.md) | [Exports](docs/api/v1/exports.md) | [SSE stream](docs/api/v1/events-sse.md)
-*   **Developer Guides**: [Backend Manual](docs/dev/backend-guide.md) | [Frontend Manual](docs/dev/frontend-guide.md) | [Worker Manual](docs/dev/worker-guide.md)
+~~~bash
+docker compose run --rm api python -m app.cli.seed
+~~~
 
----
+The command is idempotent. It creates the following local demo accounts and a
+Demo Annotation Project:
 
-## 🧪 Running Tests
+| Role | Email | Password |
+| --- | --- | --- |
+| Global/project admin | admin@example.com | admin123 |
+| Reviewer | reviewer@example.com | reviewer123 |
+| Annotator | annotator@example.com | annotator123 |
 
-Verify code changes before committing.
+Use these credentials only in the local environment.
 
-### Backend (Pytest)
-```bash
-# Run tests inside Docker container
-docker compose run --rm api pytest
-```
+### Step 7: Open the application
 
-### Frontend (Vitest)
-```bash
+| Surface | URL |
+| --- | --- |
+| PixelQueue | <http://localhost:5173> |
+| FastAPI Swagger UI | <http://localhost:8000/docs> |
+| FastAPI ReDoc | <http://localhost:8000/redoc> |
+| OpenAPI JSON | <http://localhost:8000/openapi.json> |
+| MinIO console | <http://localhost:9001> |
+
+Sign in, open the seeded project, upload images from the annotation page, draw
+or edit annotations, send work through review, approve annotations, and create
+an export. The main application routes are:
+
+~~~
+/login
+/register
+/projects
+/projects/:projectId
+/projects/:projectId/annotate
+/projects/:projectId/review
+/projects/:projectId/exports
+~~~
+
+### Step 8: Stop or reset the local stack
+
+Stop containers while preserving database and object-store volumes:
+
+~~~bash
+docker compose down
+~~~
+
+Start them again without rebuilding:
+
+~~~bash
+docker compose up -d
+~~~
+
+To permanently remove local database and MinIO data, use the following only
+when you intend to reset the environment:
+
+~~~bash
+docker compose down -v
+~~~
+
+## Frontend development outside Docker
+
+Keep the API, worker, PostgreSQL, Redis, and MinIO in Docker, and run only the
+Vite development server on the host:
+
+~~~bash
+docker compose stop frontend
+docker compose up -d --build postgres redis minio minio-init api worker
 cd frontend
-npm run test
-```
-For more information, see the [Testing Standards Guide](docs/dev/testing.md).
+npm ci
+npm run dev
+~~~
 
----
+Open <http://localhost:5173>. The frontend defaults to
+http://localhost:8000 for API requests. To use another API origin, set
+VITE_API_URL before running Vite. This value is also baked into production
+frontend builds, so set it at image-build time for a non-local deployment.
 
-## 🤝 Contributing & Commits
+From frontend/, the available scripts are:
 
-We welcome contributions to PixelQueue! Please read our [Contribution Guidelines](CONTRIBUTING.md) to understand branch naming conventions and coding standards.
+~~~bash
+npm run dev          # Vite development server
+npm run build        # Production bundle
+npm run preview      # Preview the production bundle
+npm test             # Vitest test run
+npm run test:watch   # Interactive Vitest run
+npm run lint         # ESLint
+npm run format       # Prettier write
+npm run format:check # Prettier check
+~~~
 
-We enforce the **Conventional Commits** specification for all commit messages (e.g. `feat(api): add export task`).
+## Host-side Python setup and tests
 
+The root pyproject.toml is the single source of truth for Python runtime and
+development dependencies. tests/requirements.txt is a convenience wrapper
+that installs the api, worker, and dev groups together.
+
+PowerShell:
+
+~~~powershell
+python -m venv .venv
+.\\.venv\\Scripts\\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r tests/requirements.txt
+~~~
+
+macOS/Linux:
+
+~~~bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r tests/requirements.txt
+~~~
+
+With the Docker stack running, execute the complete backend and worker suite:
+
+~~~bash
+python -m pytest tests/api tests/worker
+~~~
+
+The API tests use http://localhost:8000 by default. Override it when the API
+is hosted elsewhere:
+
+~~~powershell
+$env:API_URL = "http://localhost:8000"
+python -m pytest tests/api tests/worker
+~~~
+
+Run the non-live checks individually when the infrastructure stack is not
+available:
+
+~~~bash
+python -m pytest tests/worker tests/api/test_config_validation.py tests/api/test_csrf.py tests/api/test_metrics_auth.py tests/api/test_rate_limit.py tests/api/test_google_oauth.py tests/api/test_events_parsing.py
+python -m ruff check api worker tests
+python -m compileall api worker
+~~~
+
+## Configuration
+
+.env.example documents every Compose variable. The most important groups are:
+
+| Group | Variables |
+| --- | --- |
+| Application | APP_ENV, LOG_LEVEL, FRONTEND_URL, CORS_ORIGIN |
+| Database/queue | DATABASE_URL, REDIS_URL, CELERY_BROKER_URL, CELERY_RESULT_BACKEND |
+| Object storage | MINIO_ENDPOINT, MINIO_PUBLIC_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET |
+| Authentication | JWT_SECRET_KEY, token lifetimes, cookie names/paths, AUTH_COOKIE_* |
+| Uploads | MAX_IMAGE_BYTES, ALLOWED_IMAGE_CONTENT_TYPES |
+| Auto-labeling | DEFAULT_AUTO_LABEL_PROVIDER, AUTO_LABEL_FALLBACK |
+| Frontend | VITE_API_URL, FRONTEND_PORT |
+| Optional OAuth | GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI |
+
+For production, set APP_ENV=production, use a randomly generated JWT_SECRET_KEY,
+set AUTH_COOKIE_SECURE=true, use explicit HTTPS CORS origins, replace default
+MinIO credentials, and configure a browser-reachable MINIO_PUBLIC_ENDPOINT. The
+API rejects insecure production settings during startup.
+
+## Documentation map
+
+- [Development guide](docs/development.md): contributor setup, migrations,
+  frontend workflow, tests, and dependency maintenance.
+- [Deployment guide](docs/deployment.md): Compose operations, production
+  configuration, migrations, monitoring, and failure handling.
+- [Architecture](docs/architecture.md): service boundaries, data ownership,
+  request flows, and concurrency model.
+- [Authentication and RBAC](docs/authentication-and-rbac.md): sessions, CSRF,
+  roles, OAuth, and audit logging.
+- [Annotations and concurrency](docs/annotations-and-concurrency.md): revision
+  storage, conflict handling, uploads, and autosave.
+- [Async jobs and ML](docs/async-jobs-and-ml.md): Celery execution, inference,
+  exports, and SSE events.
+- [Modular monolith and UI/UX plan](docs/modular-monolith-ui-ux-plan.md): phased
+  architecture consolidation, interface redesign, risk controls, and gates.
+- [Architecture decisions](docs/decisions/): the accepted FastAPI, Celery,
+  MinIO, and in-worker inference decisions.
+
+The OpenAPI schema at /openapi.json is the canonical API endpoint and schema
+reference; hand-maintained endpoint lists are intentionally not duplicated.
+
+## Security notes
+
+- Never commit .env, credentials, model weights, or generated datasets.
+- Sessions use HTTP-only cookies; unsafe cookie-authenticated requests require
+  the matching CSRF token.
+- Upload validation is byte-based and applies the same decode limits in the
+  API and worker.
+- Project authorization is enforced by the backend, not only by hidden UI
+  controls.
+- Redis is a broker/event bus, not irreplaceable business storage.
+
+## Known limitations
+
+- Exports include only approved annotations from each image's current revision.
+- YOLO inference requires the worker's Ultralytics package and model weights;
+  when enabled, the OpenCV provider is an explicit fallback rather than a
+  mislabeled YOLO result.
+- SSE is best-effort. Clients reconnect and re-fetch authoritative state.
+- Compose does not include Prometheus, Flower, or a production reverse proxy;
+  add those services as part of a deployment-specific operations layer.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Keep changes small, update the relevant
+docs with configuration or behavior changes, run the focused tests plus the
+appropriate full suite, and use Conventional Commits.
+
+## License
+
+[MIT](LICENSE)
