@@ -200,6 +200,12 @@ def test_empty_yolo_predictions_use_cv_fallback(monkeypatch):
     assert len(result.predictions) >= 1
 
 
+def test_cv_fallback_keeps_featureless_image_negative():
+    blank = np.full((100, 100, 3), 255, dtype=np.uint8)
+    result = run_inference(blank, provider="cv_fallback", max_predictions=12)
+    assert result.predictions == []
+
+
 def test_empty_yolo_predictions_without_fallback_fail_clearly(monkeypatch):
     import worker.ml.inference as inference
 
@@ -209,8 +215,27 @@ def test_empty_yolo_predictions_without_fallback_fail_clearly(monkeypatch):
         inference.run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=False)
 
 
+def test_storage_transient_error_remains_retryable(monkeypatch):
+    """Model-store outages must reach the job retry classifier unchanged."""
+    import worker.ml.inference as inference
+    from app.storage.port import StorageTransientError
+
+    transient = StorageTransientError("model store temporarily unavailable")
+
+    def fail_resolve(*_args, **_kwargs):
+        raise transient
+
+    monkeypatch.setattr(inference, "resolve_weights", fail_resolve)
+
+    with pytest.raises(StorageTransientError) as raised:
+        inference.run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=False)
+    assert raised.value is transient
+
+
 @pytest.mark.skipif(HAS_ULTRALYTICS, reason="exercises the missing-ultralytics path")
 def test_yolo_requested_without_ultralytics_falls_back_and_is_recorded():
+    result = run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=True)
+    assert result.provider == "cv_fallback"
     result = run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=True)
     assert result.provider == "cv_fallback"
     assert result.fallback_used is True
@@ -222,3 +247,54 @@ def test_yolo_requested_without_ultralytics_falls_back_and_is_recorded():
 def test_yolo_failure_with_fallback_disabled_fails_job_clearly():
     with pytest.raises(InferenceError, match="fallback is disabled"):
         run_inference(_solid_bgr(), provider="yolo_seg", allow_fallback=False)
+
+
+def test_weights_cache_fifo_eviction(monkeypatch, tmp_path):
+    import os
+    import worker.ml.inference as inference
+    from app.storage import StorageStat
+
+    inference._weight_paths.clear()
+    monkeypatch.setattr(inference, "MAX_CACHED_WEIGHT_PATHS", 3)
+    monkeypatch.setattr(inference, "_weights_dir", str(tmp_path))
+
+    def mock_stat(key):
+        return StorageStat(size=100, etag=f"etag-{key}", version_id="1")
+
+    def mock_download(stream):
+        key = getattr(stream, "key", "default").replace("/", "_")
+        f = tmp_path / f"tmp-{key}.pt"
+        f.write_text("weights")
+        return str(f), f"hash-{key}"
+
+    class FakeBackend:
+        def stat(self, key):
+            return mock_stat(key)
+
+        def open_read(self, key):
+            class FakeStream:
+                def __init__(self, k):
+                    self.key = k
+
+                def close(self):
+                    pass
+
+            return FakeStream(key)
+
+    monkeypatch.setattr(inference, "get_storage_backend", lambda: FakeBackend())
+    monkeypatch.setattr(inference, "_download_weights", mock_download)
+
+    inference.resolve_weights("m1", "v1", "models/m1.pt")
+    inference.resolve_weights("m2", "v2", "models/m2.pt")
+    inference.resolve_weights("m3", "v3", "models/m3.pt")
+
+    assert len(inference._weight_paths) == 3
+    assert "models/m1.pt" in inference._weight_paths
+
+    # Add 4th model - should evict oldest (m1)
+    res4 = inference.resolve_weights("m4", "v4", "models/m4.pt")
+
+    assert len(inference._weight_paths) == 3
+    assert "models/m1.pt" not in inference._weight_paths
+    assert "models/m4.pt" in inference._weight_paths
+    assert os.path.exists(res4["weights_path"])
