@@ -13,6 +13,8 @@ from uuid import uuid4
 import pytest
 import requests
 
+pytestmark = pytest.mark.live
+
 API_URL = os.getenv("API_URL", "http://localhost:8000")
 
 
