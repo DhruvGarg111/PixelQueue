@@ -3,7 +3,10 @@ import { cn } from "../../lib/utils";
 export function Card({ className, ...props }) {
     return (
         <section
-            className={cn("rounded-xl border border-line bg-surface shadow-md", className)}
+            className={cn(
+                "rounded-xl border border-line bg-surface/90 shadow-sm backdrop-blur-xs transition-[border-color,box-shadow]",
+                className
+            )}
             {...props}
         />
     );
