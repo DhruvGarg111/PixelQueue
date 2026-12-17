@@ -3,7 +3,7 @@
 Adapters implement this protocol; routes, jobs, and scripts depend only
 on these types, never on a concrete object-store SDK. The MinIO adapter
 wraps today's behavior without contract changes; the local filesystem
-adapter (plan §5.1 local-safety requirements) arrives separately.
+adapter provides the single-node compact deployment.
 """
 
 from __future__ import annotations
@@ -23,6 +23,10 @@ class StorageObjectNotFoundError(Exception):
 
 class StorageTransientError(Exception):
     """A transport/infrastructure failure safe to retry."""
+
+
+class StorageObjectTooLargeError(Exception):
+    """The object exceeded a caller-supplied bounded read limit."""
 
 
 @dataclass(frozen=True)
@@ -83,7 +87,10 @@ class StorageBackend(Protocol):
         content_type: str,
         length: int | None = None,
     ) -> None:
-        """Store a binary stream without holding it fully in memory."""
+        """Store a binary stream without holding it fully in memory.
+
+        The caller retains ownership of ``stream`` and is responsible for closing it.
+        """
         ...
 
     def put_file(self, object_key: str, path: str, *, content_type: str) -> None:
@@ -99,14 +106,38 @@ class StorageBackend(Protocol):
         ...
 
 
-def read_bytes(backend: StorageBackend, object_key: str) -> bytes:
+def read_bytes(
+    backend: StorageBackend,
+    object_key: str,
+    *,
+    max_bytes: int | None = None,
+) -> bytes:
     """Convenience for small objects (weights, upload validation).
 
     Large objects (export archives, image batches) must stream through
     ``open_read``/``put_file`` instead.
     """
+    if max_bytes is not None and max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
     stream = backend.open_read(object_key)
     try:
-        return stream.read()
+        if max_bytes is None:
+            return stream.read()
+
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            # Ask for one byte beyond the limit so an oversized object is
+            # rejected without ever materialising its complete contents.
+            chunk = stream.read(min(1024 * 1024, max_bytes - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise StorageObjectTooLargeError(
+                    f"object {object_key} exceeds the {max_bytes}-byte read limit"
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
     finally:
         stream.close()
