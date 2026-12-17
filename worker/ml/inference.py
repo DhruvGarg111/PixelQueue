@@ -8,20 +8,20 @@ safety limits as upload validation (see app.services.image_validation).
 from __future__ import annotations
 
 import hashlib
-import io
 import os
 import tempfile
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image
+from urllib3.exceptions import HTTPError
 
 from app.services.image_validation import ImageValidationError, decode_image_metadata
 from app.storage import StorageStat, get_storage_backend
-from app.storage.port import read_bytes as _read_object_bytes
+from app.storage.port import StorageTransientError
 from worker.ml.cv_fallback import run_cv_fallback
 from worker.ml.yolo import run_yolo_segmentation
 
@@ -41,7 +41,8 @@ class InferenceResult:
 
 
 _weights_dir = os.environ.get("ML_WEIGHTS_DIR") or tempfile.gettempdir()
-_weight_paths: dict[str, dict[str, Any]] = {}
+_weight_paths: OrderedDict[str, dict[str, Any]] = OrderedDict()
+MAX_CACHED_WEIGHT_PATHS = 16
 
 
 def _object_signature(obj_stat: StorageStat) -> tuple[str, int, str, str]:
@@ -54,16 +55,24 @@ def _object_signature(obj_stat: StorageStat) -> tuple[str, int, str, str]:
     )
 
 
-def _write_weights_atomically(path: str, payload: bytes) -> None:
-    """Publish a complete cache file even if workers write concurrently."""
+def _download_weights(stream) -> tuple[str, str]:
+    """Download and hash weights in bounded chunks into a temporary file."""
+    os.makedirs(_weights_dir, exist_ok=True)
     descriptor, temp_path = tempfile.mkstemp(prefix="pq-model-", suffix=".tmp", dir=_weights_dir)
+    digest = hashlib.sha256()
     try:
         with os.fdopen(descriptor, "wb") as fh:
-            fh.write(payload)
-        os.replace(temp_path, path)
-    finally:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                fh.write(chunk)
+        return temp_path, digest.hexdigest()
+    except Exception:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
+        raise
 
 
 def decode_image_bgr(payload: bytes) -> tuple[np.ndarray, dict]:
@@ -73,11 +82,14 @@ def decode_image_bgr(payload: bytes) -> tuple[np.ndarray, dict]:
     except ImageValidationError as exc:
         raise InferenceError(str(exc)) from exc
     try:
-        with Image.open(io.BytesIO(payload)) as image:
-            rgb = np.array(image.convert("RGB"))
+        bgr = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            raise InferenceError("image could not be decoded")
     except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, InferenceError):
+            raise
         raise InferenceError("image could not be decoded") from exc
-    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), metadata
+    return bgr, metadata
 
 
 def resolve_weights(model_name: str, model_version: str | None, object_key: str | None) -> dict:
@@ -94,23 +106,59 @@ def resolve_weights(model_name: str, model_version: str | None, object_key: str 
     signature = _object_signature(get_storage_backend().stat(object_key))
     cached = _weight_paths.get(object_key)
     if cached and cached["signature"] == signature and os.path.exists(cached["weights_path"]):
+        _weight_paths.move_to_end(object_key)
         return {
             "weights_path": cached["weights_path"],
             "weights_checksum": cached["weights_checksum"],
             "identity": cached["identity"],
         }
 
-    payload = _read_object_bytes(get_storage_backend(), object_key)
-    checksum = hashlib.sha256(payload).hexdigest()
-    identity = f"yolo:{checksum}"
-    path = os.path.join(_weights_dir, f"pq-model-{checksum}.pt")
-    _write_weights_atomically(path, payload)
+    backend = get_storage_backend()
+    # Stream model weights instead of materialising an unbounded object in
+    # memory. The checksum is computed while writing the atomic cache file.
+    stream = backend.open_read(object_key)
+    temporary_path = None
+    try:
+        temporary_path, checksum = _download_weights(stream)
+        identity = f"yolo:{checksum}"
+        path = os.path.join(_weights_dir, f"pq-model-{checksum}.pt")
+        if os.path.exists(path) and os.path.getsize(path) == os.path.getsize(temporary_path):
+            os.unlink(temporary_path)
+        else:
+            os.replace(temporary_path, path)
+        temporary_path = None
+    finally:
+        stream.close()
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+    previous = _weight_paths.get(object_key)
     _weight_paths[object_key] = {
         "signature": signature,
         "weights_path": path,
         "weights_checksum": checksum,
         "identity": identity,
     }
+    _weight_paths.move_to_end(object_key)
+    previous_path = previous.get("weights_path") if previous else None
+    if previous_path and previous_path != path and not any(
+        item.get("weights_path") == previous_path for item in _weight_paths.values()
+    ):
+        try:
+            os.unlink(previous_path)
+        except FileNotFoundError:
+            pass
+    while len(_weight_paths) > MAX_CACHED_WEIGHT_PATHS:
+        _, evicted = _weight_paths.popitem(last=False)
+        evicted_path = evicted.get("weights_path")
+        # Multiple object keys can point to the same immutable checksum. Only
+        # remove a file once no remaining cache entry references it.
+        if evicted_path and all(
+            item.get("weights_path") != evicted_path for item in _weight_paths.values()
+        ):
+            try:
+                os.unlink(evicted_path)
+            except FileNotFoundError:
+                pass
     return {"weights_path": path, "weights_checksum": checksum, "identity": identity}
 
 
@@ -139,11 +187,12 @@ def run_inference(
     fallback_used = False
 
     if requested == "yolo_seg":
-        weights = resolve_weights(model_name, model_version, model_object_key)
         try:
+            weights = resolve_weights(model_name, model_version, model_object_key)
             predictions = run_yolo_segmentation(
                 image_bgr,
                 model_name=model_name,
+                model_version=model_version,
                 max_predictions=max_predictions,
                 weights_path=weights["weights_path"],
                 weights_checksum=weights["weights_checksum"],
@@ -163,6 +212,16 @@ def run_inference(
                 )
         except InferenceError:
             raise
+        except (StorageTransientError, HTTPError):
+            # Preserve dependency failures when fallback is disabled so the
+            # job wrapper can classify them as retryable. Wrapping a
+            # MinIO/network outage in InferenceError turns a bounded retry
+            # into a permanent failure (the default path). An operator who
+            # explicitly enabled the documented fallback still gets the
+            # lower-confidence provider instead.
+            if not allow_fallback:
+                raise
+            fallback_used = True
         except Exception as exc:  # noqa: BLE001
             if not allow_fallback:
                 raise InferenceError(f"yolo inference failed and fallback is disabled: {exc}") from exc
@@ -175,7 +234,7 @@ def run_inference(
         predictions=predictions,
         requested_provider=requested,
         provider="cv_fallback",
-        model_version=None,
+        model_version=model_version if requested == "yolo_seg" else None,
         fallback_used=fallback_used,
         duration_ms=int((time.perf_counter() - started) * 1000),
     )
