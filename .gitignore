@@ -34,3 +34,4 @@ pixelqueue.egg-info/
 *.egg-info/
 build/
 test_env_check/
+*.pt
