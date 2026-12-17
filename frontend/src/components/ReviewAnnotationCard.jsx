@@ -11,10 +11,10 @@ export const ReviewAnnotationCard = React.memo(({ annotation, selected, onSelect
             onClick={() => onSelect(annotation.id)}
             aria-pressed={selected}
             className={cn(
-                "flex w-full items-center gap-3 rounded-lg border bg-surface px-3 py-2.5 text-left shadow-xs transition-[border-color,background-color]",
+                "flex w-full items-center gap-3 rounded-xl border bg-surface/90 px-3 py-2.5 text-left shadow-xs backdrop-blur-xs transition-all",
                 selected
-                    ? "border-primary bg-primary-subtle"
-                    : "border-line hover:border-line-hover hover:bg-muted"
+                    ? "border-primary bg-primary-subtle/80 ring-1 ring-primary/30"
+                    : "border-line hover:border-primary/40 hover:bg-muted/60"
             )}
         >
             <span className="truncate text-sm font-semibold text-ink">
