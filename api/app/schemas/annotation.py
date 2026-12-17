@@ -30,6 +30,19 @@ class PolygonGeometry(BaseModel):
     type: Literal["polygon"]
     points: list[Point] = Field(min_length=3)
 
+    @model_validator(mode="after")
+    def validate_area(self) -> "PolygonGeometry":
+        # Three collinear points (or a fully duplicated polygon) are not a
+        # drawable object. Reject them here instead of exporting a zero-area
+        # annotation that downstream trainers cannot use.
+        area = 0.0
+        for index, point in enumerate(self.points):
+            next_point = self.points[(index + 1) % len(self.points)]
+            area += (point.x * next_point.y) - (next_point.x * point.y)
+        if abs(area) <= 1e-12:
+            raise ValueError("polygon must enclose a non-zero area")
+        return self
+
 
 Geometry = BBoxGeometry | PolygonGeometry
 
@@ -45,6 +58,18 @@ class AnnotationWriteItem(BaseModel):
 class AnnotationSaveRequest(BaseModel):
     expected_revision: int = Field(ge=0)
     annotations: list[AnnotationWriteItem]
+    no_objects: bool = False
+
+    @model_validator(mode="after")
+    def validate_no_objects_submission(self) -> "AnnotationSaveRequest":
+        if self.no_objects and self.annotations:
+            raise ValueError("no_objects submissions must not include annotations")
+        return self
+
+
+class TaskReviewRequest(BaseModel):
+    action: Literal["approve", "reject"]
+    comment: str | None = None
 
 
 class AnnotationView(BaseModel):
