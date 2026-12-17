@@ -9,6 +9,19 @@ class AutoLabelCreateResponse(BaseModel):
     status: str
 
 
+class AutoLabelJobResponse(BaseModel):
+    id: UUID
+    project_id: UUID
+    image_id: UUID
+    status: str
+    base_revision: int | None
+    result_jsonb: dict
+    error_text: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class ExportCreateRequest(BaseModel):
     format: str
 
