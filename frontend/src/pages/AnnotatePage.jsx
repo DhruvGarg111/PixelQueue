@@ -42,10 +42,14 @@ export function AnnotatePage() {
         saveError,
         conflictRevision,
         autoLabelState,
+        draftToRecover,
+        restoreDraft,
+        discardDraft,
         handleLoadNext,
         loadNext,
         loadTask,
         onAutoLabel,
+        onNoObjects,
         reloadFromServer,
         replaceLocal,
     } = useAnnotationTask(projectId);
@@ -79,7 +83,7 @@ export function AnnotatePage() {
     }, [revision, saveError, saveState, toast]);
 
     return (
-        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-muted font-sans text-ink">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-page font-sans text-ink">
             <BreadcrumbBar
                 projectId={projectId}
                 projectName={projectName}
@@ -92,6 +96,27 @@ export function AnnotatePage() {
                 saveState={saveState}
                 saveError={saveError}
             />
+            {draftToRecover && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-warning-light bg-warning-light px-4 py-2.5 text-xs text-warning">
+                    <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                            history
+                        </span>
+                        <span>
+                            Unsaved local draft found from a previous session (rev{" "}
+                            {draftToRecover.revision}).
+                        </span>
+                    </div>
+                    <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={discardDraft}>
+                            Discard
+                        </Button>
+                        <Button size="sm" onClick={restoreDraft}>
+                            Restore draft
+                        </Button>
+                    </div>
+                </div>
+            )}
             {saveState === "conflict" && (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-warning-light bg-warning-light px-4 py-2.5 text-xs text-warning">
                     <div className="flex items-center gap-2">
@@ -201,7 +226,7 @@ export function AnnotatePage() {
                     {inspectorOpen && (
                         <button
                             type="button"
-                            className="fixed inset-0 z-30 cursor-default bg-stone-900/30 lg:hidden"
+                            className="fixed inset-0 z-30 cursor-default bg-slate-900/40 backdrop-blur-sm lg:hidden"
                             onClick={() => setInspectorOpen(false)}
                             aria-label="Close inspector"
                         />
@@ -238,11 +263,50 @@ export function AnnotatePage() {
                 autoLabelDisabled={!task || autoLabelState === "queued"}
                 onNext={handleLoadNext}
                 autoLabelLabel={autoLabelBadge?.label || "Auto-label"}
+                autoLabelState={autoLabelState}
+                onNoObjects={task ? onNoObjects : undefined}
+                noObjectsDisabled={
+                    !task ||
+                    annotations.length > 0 ||
+                    saveState === "dirty" ||
+                    saveState === "saving" ||
+                    autoLabelState === "queued"
+                }
             />
-            <div className="flex h-5 shrink-0 items-center justify-center gap-3 border-t border-line bg-surface font-mono text-[9px] uppercase tracking-[0.12em] text-quiet">
-                <span>{annotations.length} annotations</span>
-                <span>rev {revision}</span>
-                <span className={autoLabelBadge?.tone}>{autoLabelBadge?.label || status}</span>
+            <div className="flex h-6 shrink-0 items-center justify-between border-t border-line bg-surface/90 px-4 font-mono text-[10px] tracking-[0.08em] text-secondary">
+                <div className="flex items-center gap-3">
+                    <span className="flex items-center gap-1.5 font-semibold text-ink">
+                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-primary" />
+                        {annotations.length}{" "}
+                        {annotations.length === 1 ? "annotation" : "annotations"}
+                    </span>
+                    <span className="text-line-hover">•</span>
+                    <span>rev {revision}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                    {autoLabelState === "queued" ? (
+                        <span className="flex items-center gap-1.5 font-semibold text-primary">
+                            <span className="inline-block h-1.5 w-1.5 animate-ping rounded-full bg-primary" />
+                            Auto-labeling in progress
+                        </span>
+                    ) : autoLabelState === "completed" ? (
+                        <span className="flex items-center gap-1 font-semibold text-success">
+                            <span className="material-symbols-outlined text-[13px]">
+                                check_circle
+                            </span>
+                            Auto-label synced
+                        </span>
+                    ) : (
+                        <span
+                            className={cn(
+                                "truncate max-w-[320px]",
+                                autoLabelBadge?.tone || "text-quiet"
+                            )}
+                        >
+                            {status}
+                        </span>
+                    )}
+                </div>
             </div>
         </div>
     );
