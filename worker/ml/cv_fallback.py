@@ -52,13 +52,4 @@ def run_cv_fallback(image_bgr: np.ndarray, max_predictions: int = 12) -> list[di
         if len(predictions) >= max_predictions:
             break
 
-    if not predictions:
-        predictions.append(
-            {
-                "label": "scene",
-                "confidence": 0.1,
-                "geometry": {"type": "bbox", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8},
-            }
-        )
-
     return predictions
