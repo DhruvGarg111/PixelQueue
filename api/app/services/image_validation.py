@@ -32,6 +32,44 @@ _MAGIC_SIGNATURES = {
 # Content types actually allowed after byte inspection.
 ALLOWED_DECODED_FORMATS = {"JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP"}
 
+MIME_TO_FORMAT = {
+    "image/jpeg": "JPEG",
+    "image/jpg": "JPEG",
+    "image/png": "PNG",
+    "image/webp": "WEBP",
+    "image/gif": "GIF",
+    "image/bmp": "BMP",
+    "image/tiff": "TIFF",
+}
+
+FORMAT_TO_MIME = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+    "BMP": "image/bmp",
+    "TIFF": "image/tiff",
+}
+
+FORMAT_TO_EXT = {
+    "JPEG": ".jpg",
+    "PNG": ".png",
+    "WEBP": ".webp",
+    "GIF": ".gif",
+    "BMP": ".bmp",
+    "TIFF": ".tiff",
+}
+
+
+def get_allowed_formats_from_config(allowed_content_types: str) -> set[str]:
+    """Map configured MIME types string to a set of uppercase PIL format names (PQ-14)."""
+    formats = set()
+    for ctype in allowed_content_types.split(","):
+        cleaned = ctype.strip().lower()
+        if cleaned in MIME_TO_FORMAT:
+            formats.add(MIME_TO_FORMAT[cleaned])
+    return formats
+
 
 class ImageValidationError(Exception):
     """The object is not an acceptable image."""
@@ -45,12 +83,14 @@ def inspect_magic_bytes(payload: bytes) -> str:
     raise ImageValidationError("object is not a supported image")
 
 
-def decode_image_metadata(payload: bytes) -> dict:
+def decode_image_metadata(payload: bytes, allowed_formats: set[str] | None = None) -> dict:
     """Decode image metadata under pixel/dimension limits.
 
     Returns width, height, frame count, and the decoded format. Raises
     ImageValidationError for malformed bytes, oversized dimensions, or
     decompression bombs.
+
+    PQ-14: Validates against caller-specified allowed_formats (from configured policy).
     """
     inspect_magic_bytes(payload)
 
@@ -84,7 +124,8 @@ def decode_image_metadata(payload: bytes) -> dict:
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ImageValidationError("image could not be decoded") from exc
 
-    if image_format not in ALLOWED_DECODED_FORMATS:
-        raise ImageValidationError("image format is not supported")
+    permitted = allowed_formats if allowed_formats is not None else ALLOWED_DECODED_FORMATS
+    if image_format not in permitted:
+        raise ImageValidationError(f"image format {image_format} is not supported")
 
     return {"width": width, "height": height, "frames": frames, "format": image_format}
