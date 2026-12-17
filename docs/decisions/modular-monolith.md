@@ -1,6 +1,6 @@
 # Decision: modular monolith deployment
 
-**Status:** proposed (being implemented on `implement/simplification-plan`).
+**Status:** accepted and implemented incrementally on `implement/simplification-plan`.
 
 **Context:** PixelQueue is one repository with shared models and services but
 is deployed as seven Compose services (frontend, api, worker, redis, minio,
