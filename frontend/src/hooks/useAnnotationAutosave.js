@@ -12,6 +12,54 @@ export const AUTOSAVE = {
 };
 
 const SAVE_DEBOUNCE_MS = 800;
+const DRAFT_PREFIX = "pixelqueue_draft:";
+
+export function getDraftKey(projectId, imageId) {
+    if (!imageId) return null;
+    return `${DRAFT_PREFIX}${projectId || "default"}:${imageId}`;
+}
+
+export function saveLocalDraft(projectId, imageId, revision, annotations) {
+    const key = getDraftKey(projectId, imageId);
+    if (!key) return;
+    try {
+        localStorage.setItem(
+            key,
+            JSON.stringify({
+                projectId,
+                imageId,
+                revision,
+                annotations,
+                dirty: true,
+                savedAt: Date.now(),
+            })
+        );
+    } catch {
+        // Ignore storage quotas or restrictions
+    }
+}
+
+export function clearLocalDraft(projectId, imageId) {
+    const key = getDraftKey(projectId, imageId);
+    if (!key) return;
+    try {
+        localStorage.removeItem(key);
+    } catch {
+        // Ignore
+    }
+}
+
+export function loadLocalDraft(projectId, imageId) {
+    const key = getDraftKey(projectId, imageId);
+    if (!key) return null;
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        return JSON.parse(raw);
+    } catch {
+        return null;
+    }
+}
 
 /**
  * Purpose-built autosave for one image's annotation set.
@@ -22,11 +70,15 @@ const SAVE_DEBOUNCE_MS = 800;
  *   using the revision returned by the accepted save;
  * - pending timers are cancelled when the task changes, but an already
  *   accepted server mutation is never abandoned;
+ * - flush() awaits both the active request and any queued follow-up save
+ *   before resolving, and rejects on save failure or conflict;
  * - responses are ignored once the hook moves to a different image;
  * - an HTTP 409 keeps the local draft intact and surfaces Reload and
- *   Replace options instead of discarding local work.
+ *   Replace options instead of discarding local work;
+ * - local drafts persist across browser crashes or unmounts until verified saved.
  *
  * @param {object} props
+ * @param {string|null} [props.projectId] project id
  * @param {string|null} props.imageId current task image id
  * @param {number} props.revision server revision for the current image
  * @param {Array} props.annotations local annotation items
@@ -36,6 +88,7 @@ const SAVE_DEBOUNCE_MS = 800;
  * @param {boolean} [props.disabled] true while hydrating server state
  */
 export function useAnnotationAutosave({
+    projectId = "",
     imageId,
     revision,
     annotations,
@@ -48,23 +101,45 @@ export function useAnnotationAutosave({
     const [conflictRevision, setConflictRevision] = useState(null);
 
     const stateRef = useRef(AUTOSAVE.IDLE);
+    const projectIdRef = useRef(projectId);
     const imageIdRef = useRef(imageId);
+    const imageGenerationRef = useRef(0);
     const revisionRef = useRef(revision);
     const annotationsRef = useRef(annotations);
     const timerRef = useRef(null);
     const inFlightRef = useRef(false);
+    const inFlightTokenRef = useRef(null);
     const saveAgainRef = useRef(false);
     const skipNextRef = useRef(false);
     const mountedRef = useRef(true);
     const performSaveRef = useRef(null);
+    const saveErrorRef = useRef(null);
+    const conflictRevisionRef = useRef(null);
+    const drainWaitersRef = useRef([]);
 
     const updateState = useCallback((next) => {
         stateRef.current = next;
         setSaveState(next);
     }, []);
 
+    const notifyWaiters = useCallback((err) => {
+        const waiters = drainWaitersRef.current;
+        drainWaitersRef.current = [];
+        for (const waiter of waiters) {
+            if (err) {
+                waiter.reject(err);
+            } else {
+                waiter.resolve();
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        projectIdRef.current = projectId;
+    }, [projectId]);
     useEffect(() => {
         imageIdRef.current = imageId;
+        imageGenerationRef.current += 1;
     }, [imageId]);
     useEffect(() => {
         revisionRef.current = revision;
@@ -72,6 +147,29 @@ export function useAnnotationAutosave({
     useEffect(() => {
         annotationsRef.current = annotations;
     }, [annotations]);
+
+    // Lightweight route/unload guard whenever state is dirty, saving, or in conflict.
+    useEffect(() => {
+        const handleBeforeUnload = (e) => {
+            const state = stateRef.current;
+            if (
+                state === AUTOSAVE.DIRTY ||
+                state === AUTOSAVE.SAVING ||
+                state === AUTOSAVE.CONFLICT ||
+                state === AUTOSAVE.ERROR ||
+                saveAgainRef.current ||
+                timerRef.current !== null
+            ) {
+                e.preventDefault();
+                e.returnValue = "";
+                return "";
+            }
+        };
+        window.addEventListener("beforeunload", handleBeforeUnload);
+        return () => {
+            window.removeEventListener("beforeunload", handleBeforeUnload);
+        };
+    }, []);
 
     // Task change: stop timers and drop queued follow-ups. An in-flight
     // request is left to complete server-side; its response is ignored
@@ -84,9 +182,12 @@ export function useAnnotationAutosave({
         saveAgainRef.current = false;
         skipNextRef.current = false;
         setConflictRevision(null);
+        conflictRevisionRef.current = null;
         setSaveError(null);
+        saveErrorRef.current = null;
+        notifyWaiters(null);
         updateState(AUTOSAVE.IDLE);
-    }, [imageId, updateState]);
+    }, [imageId, notifyWaiters, updateState]);
 
     // Unmount: fire a pending save (never discard accepted work), ignore
     // any response that arrives after the component is gone.
@@ -104,18 +205,34 @@ export function useAnnotationAutosave({
 
     const performSave = useCallback(async () => {
         const image = imageIdRef.current;
+        const generation = imageGenerationRef.current;
         if (!image) {
+            notifyWaiters(null);
             return;
         }
         if (inFlightRef.current) {
             saveAgainRef.current = true;
             return;
         }
+        if (stateRef.current === AUTOSAVE.CONFLICT) {
+            const err =
+                saveErrorRef.current ||
+                new ApiError(409, "revision mismatch", {
+                    currentRevision: conflictRevisionRef.current,
+                });
+            notifyWaiters(err);
+            return;
+        }
+
         const expectedRevision = revisionRef.current;
         const items = annotationsRef.current;
         inFlightRef.current = true;
+        inFlightTokenRef.current = { image, generation };
         updateState(AUTOSAVE.SAVING);
         setSaveError(null);
+        saveErrorRef.current = null;
+        let lastErr = null;
+
         try {
             const result = await saveAnnotations(image, {
                 expected_revision: expectedRevision,
@@ -127,35 +244,86 @@ export function useAnnotationAutosave({
                     confidence: item.confidence,
                 })),
             });
-            if (!mountedRef.current || imageIdRef.current !== image) {
+            // PQ-05 / Issue 8: Clear draft as soon as save succeeds if no newer edits are queued
+            const followUpForThisRequest =
+                saveAgainRef.current &&
+                imageIdRef.current === image &&
+                imageGenerationRef.current === generation;
+            if (!followUpForThisRequest) {
+                clearLocalDraft(projectIdRef.current, image);
+            }
+            // Keep the coordinator's revision current even if the component
+            // unmounted while the request was in flight. A queued follow-up
+            // must use the revision returned by this accepted save or it can
+            // immediately fail with a false conflict during route changes.
+            // Do not copy a stale image's revision into a newly loaded task.
+            const requestIsCurrent =
+                imageIdRef.current === image && imageGenerationRef.current === generation;
+            if (requestIsCurrent) {
+                revisionRef.current = result.revision;
+            }
+            if (!mountedRef.current || !requestIsCurrent) {
                 return;
             }
-            // Record the accepted revision immediately so a follow-up save
-            // (edits made while this request was in flight) uses it, even
-            // before the parent re-renders with the new revision prop.
-            revisionRef.current = result.revision;
             onRevision(result.revision);
             updateState(AUTOSAVE.SAVED);
         } catch (err) {
-            if (!mountedRef.current || imageIdRef.current !== image) {
+            lastErr = err;
+            if (
+                !mountedRef.current ||
+                imageIdRef.current !== image ||
+                imageGenerationRef.current !== generation
+            ) {
                 return;
             }
             if (err instanceof ApiError && err.status === 409) {
-                setConflictRevision(err.currentRevision ?? revisionRef.current);
+                const confRev = err.currentRevision ?? revisionRef.current;
+                setConflictRevision(confRev);
+                conflictRevisionRef.current = confRev;
                 setSaveError(err);
+                saveErrorRef.current = err;
                 updateState(AUTOSAVE.CONFLICT);
             } else {
                 setSaveError(err);
-                updateState(AUTOSAVE.ERROR);
+                saveErrorRef.current = err;
+                // An edit made while the request was in flight is newer than
+                // the failed snapshot. Keep the coordinator dirty so flush()
+                // can retry it immediately instead of requiring another edit.
+                updateState(saveAgainRef.current ? AUTOSAVE.DIRTY : AUTOSAVE.ERROR);
             }
         } finally {
             inFlightRef.current = false;
-            if (saveAgainRef.current && mountedRef.current && imageIdRef.current === image) {
+            if (
+                inFlightTokenRef.current?.image === image &&
+                inFlightTokenRef.current?.generation === generation
+            ) {
+                inFlightTokenRef.current = null;
+            }
+            const requestIsCurrent =
+                imageIdRef.current === image && imageGenerationRef.current === generation;
+            if (!requestIsCurrent) {
+                // The request belongs to a previous image/task instance. Do
+                // not reject or resolve waiters created for the new image;
+                // hand off a queued save only after the stale request has
+                // released the single-flight lock.
+                if (mountedRef.current && saveAgainRef.current) {
+                    saveAgainRef.current = false;
+                    void performSaveRef.current?.();
+                } else {
+                    saveAgainRef.current = false;
+                }
+            } else if (!lastErr && saveAgainRef.current) {
+                // Drain a queued edit even after unmount. The API request is
+                // still valid and is the only way to ensure the server gets
+                // the latest local draft before the route is discarded.
                 saveAgainRef.current = false;
                 void performSaveRef.current?.();
+            } else {
+                saveAgainRef.current = false;
+                notifyWaiters(lastErr);
             }
         }
-    }, [onRevision, updateState]);
+    }, [notifyWaiters, onRevision, updateState]);
 
     performSaveRef.current = performSave;
 
@@ -164,21 +332,52 @@ export function useAnnotationAutosave({
             return;
         }
         if (stateRef.current === AUTOSAVE.CONFLICT) {
-            return;
+            throw (
+                saveErrorRef.current ||
+                new ApiError(409, "revision mismatch", {
+                    currentRevision: conflictRevisionRef.current,
+                })
+            );
         }
         if (timerRef.current) {
             clearTimeout(timerRef.current);
             timerRef.current = null;
         }
-        await performSaveRef.current?.();
+        const currentRequest = inFlightTokenRef.current;
+        const requestIsForCurrentImage =
+            !inFlightRef.current ||
+            (currentRequest?.image === imageIdRef.current &&
+                currentRequest?.generation === imageGenerationRef.current);
+        if (
+            !inFlightRef.current &&
+            stateRef.current !== AUTOSAVE.DIRTY &&
+            stateRef.current !== AUTOSAVE.ERROR &&
+            !saveAgainRef.current
+        ) {
+            return;
+        }
+        if (
+            inFlightRef.current &&
+            !requestIsForCurrentImage &&
+            stateRef.current !== AUTOSAVE.DIRTY &&
+            stateRef.current !== AUTOSAVE.ERROR &&
+            !saveAgainRef.current
+        ) {
+            return;
+        }
+
+        return new Promise((resolve, reject) => {
+            drainWaitersRef.current.push({ resolve, reject });
+            if (!inFlightRef.current) {
+                void performSaveRef.current?.();
+            }
+        });
     }, [disabled]);
 
     const markDirty = useCallback(() => {
         if (disabled || !imageIdRef.current) {
             return;
         }
-        // A conflict keeps the local draft untouched until the user
-        // chooses Reload (discard) or Replace (overwrite).
         if (stateRef.current === AUTOSAVE.CONFLICT) {
             return;
         }
@@ -189,6 +388,12 @@ export function useAnnotationAutosave({
         if (stateRef.current !== AUTOSAVE.SAVING) {
             updateState(AUTOSAVE.DIRTY);
         }
+        saveLocalDraft(
+            projectIdRef.current,
+            imageIdRef.current,
+            revisionRef.current,
+            annotationsRef.current
+        );
         if (inFlightRef.current) {
             saveAgainRef.current = true;
             return;
@@ -211,11 +416,6 @@ export function useAnnotationAutosave({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [annotations]);
 
-    /**
-     * Marks the current state as server-synced. Call before applying a
-     * server snapshot (task load, auto-label result, reload) so the
-     * snapshot does not trigger a redundant save.
-     */
     const acknowledge = useCallback(() => {
         skipNextRef.current = true;
         if (timerRef.current) {
@@ -224,40 +424,62 @@ export function useAnnotationAutosave({
         }
         saveAgainRef.current = false;
         setConflictRevision(null);
+        conflictRevisionRef.current = null;
         setSaveError(null);
+        saveErrorRef.current = null;
         updateState(AUTOSAVE.SAVED);
     }, [updateState]);
 
-    /** Discard local drafts and re-apply the server's current snapshot. */
-    const reloadFromServer = useCallback(async () => {
-        const image = imageIdRef.current;
-        if (!image) {
-            return;
-        }
-        const bundle = await getAnnotations(image);
-        if (!mountedRef.current || imageIdRef.current !== image) {
-            return;
-        }
-        onSnapshot?.(bundle);
-        acknowledge();
-    }, [acknowledge, onSnapshot]);
+    const reloadFromServer = useCallback(
+        async ({ preserveDirty = false } = {}) => {
+            const image = imageIdRef.current;
+            if (!image) {
+                return false;
+            }
+            const bundle = await getAnnotations(image);
+            if (!mountedRef.current || imageIdRef.current !== image) {
+                return false;
+            }
+            if (
+                preserveDirty &&
+                [AUTOSAVE.DIRTY, AUTOSAVE.SAVING, AUTOSAVE.CONFLICT, AUTOSAVE.ERROR].includes(
+                    stateRef.current
+                )
+            ) {
+                return false;
+            }
+            clearLocalDraft(projectIdRef.current, image);
+            onSnapshot?.(bundle);
+            acknowledge();
+            return true;
+        },
+        [acknowledge, onSnapshot]
+    );
 
-    /** Overwrite the server with the local draft at the reported revision. */
     const replaceLocal = useCallback(async () => {
-        if (conflictRevision == null) {
+        if (conflictRevisionRef.current == null && conflictRevision == null) {
             return;
         }
-        revisionRef.current = conflictRevision;
+        const nextRev = conflictRevisionRef.current ?? conflictRevision;
+        revisionRef.current = nextRev;
         setConflictRevision(null);
+        conflictRevisionRef.current = null;
         setSaveError(null);
+        saveErrorRef.current = null;
         updateState(AUTOSAVE.DIRTY);
-        await performSaveRef.current?.();
+        return new Promise((resolve, reject) => {
+            drainWaitersRef.current.push({ resolve, reject });
+            void performSaveRef.current?.();
+        });
     }, [conflictRevision, updateState]);
+
+    const getSaveState = useCallback(() => stateRef.current, []);
 
     return {
         saveState,
         saveError,
         conflictRevision,
+        getSaveState,
         markDirty,
         flush,
         acknowledge,
