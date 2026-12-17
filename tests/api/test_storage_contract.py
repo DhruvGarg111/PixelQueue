@@ -21,6 +21,8 @@ from app.storage.port import (
     read_bytes,
 )
 
+pytestmark = pytest.mark.live
+
 
 def _live_backend() -> MinioStorageBackend | None:
     try:
