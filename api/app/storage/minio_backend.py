@@ -86,6 +86,7 @@ class MinioStorageBackend:
         )
 
     def open_read(self, object_key: str) -> BinaryIO:
+        response = None
         try:
             response = self._client.get_object(self._bucket, object_key)
             # The SDK connects lazily; read one byte now so a missing
@@ -93,7 +94,15 @@ class MinioStorageBackend:
             # instead of at the caller's first read.
             first = response.read(1)
         except S3Error as exc:
+            if response is not None:
+                response.close()
+                response.release_conn()
             raise self._translate_s3_error(exc) from exc
+        except Exception:
+            if response is not None:
+                response.close()
+                response.release_conn()
+            raise
         return _PrefixedStream(response, first)
 
     def put_stream(
@@ -104,18 +113,22 @@ class MinioStorageBackend:
         content_type: str,
         length: int | None = None,
     ) -> None:
-        data = stream if length is not None else _read_all(stream)
+        if length is not None and int(length) < 0:
+            raise ValueError("stream length must be non-negative")
         try:
             self._client.put_object(
                 self._bucket,
                 object_key,
-                data,
-                length=length if length is not None else len(data),
+                stream,
+                # MinIO supports unknown-length multipart uploads when a
+                # valid part size is supplied. Do not buffer an unbounded
+                # request body just to discover its length.
+                length=int(length) if length is not None else -1,
                 content_type=content_type,
+                **({"part_size": 10 * 1024 * 1024} if length is None else {}),
             )
-        finally:
-            if data is not stream:
-                data.close()
+        except S3Error as exc:
+            raise self._translate_s3_error(exc) from exc
 
     def put_file(self, object_key: str, path: str, *, content_type: str) -> None:
         self._client.fput_object(self._bucket, object_key, path, content_type=content_type)
@@ -135,14 +148,6 @@ class MinioStorageBackend:
             if exc.code in _S3_NOT_FOUND_CODES:
                 return
             raise self._translate_s3_error(exc) from exc
-
-
-def _read_all(stream: BinaryIO) -> BinaryIO:
-    import io
-
-    payload = stream.read()
-    stream.close()
-    return io.BytesIO(payload)
 
 
 class _PrefixedStream:
