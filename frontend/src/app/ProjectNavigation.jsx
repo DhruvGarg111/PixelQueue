@@ -3,7 +3,11 @@ import { useAuthStore } from "../store/authStore";
 import { canSeeAnnotate, canSeeReview, resolveProjectRole } from "../utils/projectRole";
 
 const navClass = ({ isActive }) =>
-    `flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors sm:px-3 sm:text-sm ${isActive ? "bg-primary-subtle text-primary" : "text-secondary hover:bg-muted hover:text-ink"}`;
+    `flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-all duration-150 sm:px-3.5 sm:text-sm ${
+        isActive
+            ? "bg-primary text-white shadow-xs shadow-primary/20"
+            : "text-secondary hover:bg-muted/80 hover:text-ink"
+    }`;
 
 export function ProjectNavigation() {
     const { projectId } = useParams();
