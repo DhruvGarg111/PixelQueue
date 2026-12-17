@@ -1,5 +1,13 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { bulkReviewAnnotations, getAnnotations, listTasks, reviewAnnotation } from "../api";
+import {
+    bulkReviewAnnotations,
+    getAnnotations,
+    getImage,
+    listTasks,
+    reviewAnnotation,
+    reviewTask,
+} from "../api";
+import { isPresignedUrlExpiring } from "../utils/presignedUrl";
 import { getErrorMessage } from "../utils/error";
 
 /**
@@ -13,6 +21,9 @@ export const useReviewQueue = (projectId) => {
     const [status, setStatus] = useState("Ready");
     const [bulkProcessing, setBulkProcessing] = useState(false);
     const [loading, setLoading] = useState(true);
+
+    const requestGenRef = useRef(0);
+    const taskRequestGenRef = useRef(0);
 
     const bundleRef = useRef(bundle);
     bundleRef.current = bundle;
@@ -30,74 +41,125 @@ export const useReviewQueue = (projectId) => {
         : 0;
 
     const loadTasks = useCallback(async () => {
-        const rows = await listTasks(projectId, "in_review", 24);
+        const generation = ++taskRequestGenRef.current;
+        const rows = await listTasks(projectId, "in_review", 24, 24);
+        if (generation !== taskRequestGenRef.current) return;
         setTasks(rows);
-        setSelectedTaskId((prev) => prev ?? (rows.length > 0 ? rows[0].id : null));
+        setSelectedTaskId((prev) => {
+            if (rows.length === 0) return null;
+            if (prev && rows.some((r) => r.id === prev)) return prev;
+            return rows[0].id;
+        });
     }, [projectId]);
 
     // Initial load
     useEffect(() => {
+        let active = true;
         setLoading(true);
         loadTasks()
-            .catch((err) => setStatus(getErrorMessage(err, "Failed loading tasks")))
-            .finally(() => setLoading(false));
+            .catch((err) => {
+                if (active) setStatus(getErrorMessage(err, "Failed loading tasks"));
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+            taskRequestGenRef.current += 1;
+            requestGenRef.current += 1;
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId]);
 
-    // Load annotations when task selection changes
+    // Load annotations when task selection changes (clearing stale bundle if task is gone)
     useEffect(() => {
-        if (!selectedTaskId) return;
-        const task = tasks.find((t) => t.id === selectedTaskId);
-        if (!task) {
-            if (!bundle) setSelectedTaskId(tasks.length > 0 ? tasks[0].id : null);
+        if (!selectedTaskId) {
+            setBundle(null);
             return;
         }
-        if (!bundle || bundle.image_id !== task.image_id) {
-            getAnnotations(task.image_id)
-                .then((next) => setBundle(next))
-                .catch((err) => setStatus(getErrorMessage(err, "Failed loading annotations")));
+        const task = tasks.find((t) => t.id === selectedTaskId);
+        if (!task) {
+            setBundle(null);
+            return;
         }
-    }, [selectedTaskId, tasks, bundle]);
+        // PQ-14: Guard against out-of-order responses. A slow response for
+        // a previous task selection must not overwrite the current bundle.
+        const gen = ++requestGenRef.current;
+        const imagePromise =
+            task.image && !isPresignedUrlExpiring(task.image.download_url)
+                ? Promise.resolve(task.image)
+                : Promise.resolve()
+                      .then(() => getImage(projectId, task.image_id))
+                      .catch(() => task.image);
+
+        Promise.all([getAnnotations(task.image_id), imagePromise])
+            .then(([next, freshImage]) => {
+                if (requestGenRef.current === gen) {
+                    if (freshImage && freshImage !== task.image) {
+                        setTasks((prev) =>
+                            prev.map((t) => (t.id === task.id ? { ...t, image: freshImage } : t))
+                        );
+                    }
+                    setBundle({
+                        ...next,
+                        image: freshImage || next?.image || task.image,
+                    });
+                }
+            })
+            .catch((err) => {
+                if (requestGenRef.current === gen) {
+                    setStatus(getErrorMessage(err, "Failed loading annotations"));
+                }
+            });
+    }, [projectId, selectedTaskId, tasks]);
 
     const review = useCallback(
         async (id, action, comment) => {
             try {
                 await reviewAnnotation(id, action, comment);
-                const nextStatus = action === "approve" ? "approved" : "rejected";
-                setStatus(`Annotation ${nextStatus}`);
-
-                setBundle((current) =>
-                    current
-                        ? {
-                              ...current,
-                              annotations: current.annotations.map((a) =>
-                                  a.id === id ? { ...a, status: nextStatus } : a
-                              ),
-                          }
-                        : current
-                );
-
-                if (!bundleRef.current) return;
-                const fresh = await getAnnotations(bundleRef.current.image_id);
-                setBundle(fresh);
-                await loadTasks();
             } catch (err) {
                 setStatus(getErrorMessage(err, "Review failed"));
+                return { ok: false, committed: false, error: err };
+            }
+
+            const nextStatus = action === "approve" ? "approved" : "rejected";
+            setStatus(`Annotation ${nextStatus}`);
+
+            try {
+                const rows = await listTasks(projectId, "in_review", 24, 24);
+                setTasks(rows);
+                const nextId = rows.some((r) => r.id === selectedTaskId)
+                    ? selectedTaskId
+                    : rows.length > 0
+                      ? rows[0].id
+                      : null;
+                setSelectedTaskId(nextId);
+                if (nextId) {
+                    const nextTask = rows.find((r) => r.id === nextId);
+                    const fresh = await getAnnotations(nextTask.image_id);
+                    setBundle(fresh);
+                } else {
+                    setBundle(null);
+                }
+                return { ok: true, committed: true };
+            } catch (refreshErr) {
+                setStatus("Review saved, but queue refresh failed. Please refresh the page.");
+                return { ok: true, committed: true, refreshFailed: true, error: refreshErr };
             }
         },
-        [loadTasks]
+        [projectId, selectedTaskId]
     );
 
     const bulkReview = useCallback(
         async (action, comment) => {
-            if (!bundleRef.current) return;
+            if (!bundleRef.current) return { ok: false, committed: false };
             const targetStatus = action === "approve" ? "approved" : "rejected";
             const candidates = bundleRef.current.annotations.filter(
                 (a) => a.status !== targetStatus
             );
             if (candidates.length === 0) {
                 setStatus(`All annotations are already ${targetStatus}`);
-                return;
+                return { ok: true, committed: false };
             }
 
             setBulkProcessing(true);
@@ -116,17 +178,87 @@ export const useReviewQueue = (projectId) => {
                         ? `Reviewed ${reviewed.length} annotation`
                         : `Reviewed ${reviewed.length} annotations`
                 );
-
-                const fresh = await getAnnotations(bundleRef.current.image_id);
-                setBundle(fresh);
-                await loadTasks();
             } catch (err) {
-                setStatus(getErrorMessage(err, `${verb} failed`));
-            } finally {
                 setBulkProcessing(false);
+                setStatus(getErrorMessage(err, `${verb} failed`));
+                return { ok: false, committed: false, error: err };
+            }
+
+            try {
+                const rows = await listTasks(projectId, "in_review", 24, 24);
+                setTasks(rows);
+                const nextId = rows.some((r) => r.id === selectedTaskId)
+                    ? selectedTaskId
+                    : rows.length > 0
+                      ? rows[0].id
+                      : null;
+                setSelectedTaskId(nextId);
+                if (nextId) {
+                    const nextTask = rows.find((r) => r.id === nextId);
+                    const fresh = await getAnnotations(nextTask.image_id);
+                    setBundle(fresh);
+                } else {
+                    setBundle(null);
+                }
+                setBulkProcessing(false);
+                return { ok: true, committed: true };
+            } catch (refreshErr) {
+                setStatus("Reviews saved, but queue refresh failed. Please refresh the page.");
+                setBulkProcessing(false);
+                return { ok: true, committed: true, refreshFailed: true, error: refreshErr };
             }
         },
-        [loadTasks]
+        [projectId, selectedTaskId]
+    );
+
+    const reviewCurrentTask = useCallback(
+        async (action, comment) => {
+            if (!selectedTaskId) return { ok: false, committed: false };
+            try {
+                await reviewTask(selectedTaskId, action, comment);
+            } catch (err) {
+                setStatus(getErrorMessage(err, "Task review failed"));
+                return { ok: false, committed: false, error: err };
+            }
+
+            const nextStatus = action === "approve" ? "approved" : "rejected";
+            setStatus(`Task ${nextStatus}`);
+
+            try {
+                const rows = await listTasks(projectId, "in_review", 24, 24);
+                setTasks(rows);
+                const nextId = rows.length > 0 ? rows[0].id : null;
+                setSelectedTaskId(nextId);
+                if (nextId) {
+                    const nextTask = rows.find((r) => r.id === nextId);
+                    const fresh = await getAnnotations(nextTask.image_id);
+                    setBundle(fresh);
+                } else {
+                    setBundle(null);
+                }
+                return { ok: true, committed: true };
+            } catch (refreshErr) {
+                setStatus("Review saved, but queue refresh failed. Please refresh the page.");
+                return { ok: true, committed: true, refreshFailed: true, error: refreshErr };
+            }
+        },
+        [projectId, selectedTaskId]
+    );
+
+    const refreshTaskImage = useCallback(
+        async (taskId) => {
+            const targetTask = tasks.find((t) => t.id === taskId);
+            if (!targetTask?.image_id) return;
+            try {
+                const freshImage = await getImage(projectId, targetTask.image_id);
+                setTasks((prev) =>
+                    prev.map((t) => (t.id === taskId ? { ...t, image: freshImage } : t))
+                );
+            } catch {
+                // Ignore refresh errors
+            }
+        },
+        [projectId, tasks]
     );
 
     return {
@@ -141,7 +273,9 @@ export const useReviewQueue = (projectId) => {
         rejectedCount,
         pendingCount,
         review,
+        reviewCurrentTask,
         approveAll: (comment) => bulkReview("approve", comment),
         rejectAll: (comment) => bulkReview("reject", comment),
+        refreshTaskImage,
     };
 };
