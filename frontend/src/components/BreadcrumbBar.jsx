@@ -14,12 +14,12 @@ export function BreadcrumbBar({
     saveError,
 }) {
     return (
-        <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3 sm:px-4">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/85 px-3 shadow-xs backdrop-blur-md sm:px-4">
             <div className="flex min-w-0 items-center gap-2">
                 <Link
                     to={`/projects/${projectId}`}
                     aria-label="Back to project dashboard"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-muted hover:text-ink"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-secondary transition-colors hover:bg-muted/80 hover:text-ink"
                 >
                     <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                         arrow_back
@@ -46,7 +46,7 @@ export function BreadcrumbBar({
                         disabled={!canUndo}
                         aria-label="Undo"
                         title="Undo (Ctrl+Z)"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-secondary hover:bg-muted hover:text-ink disabled:opacity-30"
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-secondary transition-colors hover:bg-muted/80 hover:text-ink disabled:opacity-30"
                     >
                         <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
                             undo
@@ -58,7 +58,7 @@ export function BreadcrumbBar({
                         disabled={!canRedo}
                         aria-label="Redo"
                         title="Redo (Ctrl+Y)"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-secondary hover:bg-muted hover:text-ink disabled:opacity-30"
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-secondary transition-colors hover:bg-muted/80 hover:text-ink disabled:opacity-30"
                     >
                         <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
                             redo
