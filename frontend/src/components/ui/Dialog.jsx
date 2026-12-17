@@ -53,7 +53,7 @@ export function Dialog({ open, onClose, title, children }) {
     if (!open) return null;
     return (
         <div
-            className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-stone-900/35 p-4 backdrop-blur-[2px]"
+            className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -67,7 +67,7 @@ export function Dialog({ open, onClose, title, children }) {
             />
             <div
                 ref={contentRef}
-                className="dialog-content relative w-full max-w-md rounded-xl border border-line bg-surface p-6 shadow-lg"
+                className="dialog-content relative w-full max-w-md rounded-2xl border border-line bg-surface/95 p-6 shadow-2xl backdrop-blur-md"
             >
                 <div className="mb-5 flex items-start justify-between gap-4">
                     <h2 id={titleId} className="font-display text-lg font-semibold text-ink">
