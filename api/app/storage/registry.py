@@ -25,9 +25,8 @@ def restore_registered_backends(backends: dict[str, StorageBackend] | None = Non
 def get_storage_backend() -> StorageBackend:
     """The configured backend instance (cached; one per process).
 
-    ``STORAGE_BACKEND=minio`` is the only enabled backend in this work
-    package; the local filesystem backend registers itself when its
-    work package lands.
+    ``STORAGE_BACKEND=minio`` keeps the existing object-store deployment;
+    ``STORAGE_BACKEND=local`` enables the single-node compact profile.
     """
     name = (get_settings().storage_backend or "minio").strip().lower()
     if name in _BACKENDS:
@@ -37,9 +36,20 @@ def get_storage_backend() -> StorageBackend:
         from app.storage.minio_backend import MinioStorageBackend
 
         backend = MinioStorageBackend()
+    elif name == "local":
+        from app.storage.local_backend import LocalStorageBackend
+
+        settings = get_settings()
+        backend = LocalStorageBackend(
+            root=settings.local_storage_root,
+            url_secret=settings.local_storage_url_secret,
+            url_prefix=settings.local_storage_url_prefix,
+            expires_in=settings.minio_presign_expiry_seconds,
+            public_base_url=settings.local_storage_public_base_url,
+        )
     else:
         raise StorageConfigurationError(
-            f"unknown storage backend {name!r}; expected 'minio'"
+            f"unknown storage backend {name!r}; expected 'minio' or 'local'"
         )
 
     _BACKENDS[name] = backend
