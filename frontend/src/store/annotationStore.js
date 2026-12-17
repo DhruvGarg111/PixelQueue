@@ -17,6 +17,8 @@ export const useAnnotationStore = create((set, get) => ({
     annotations: [],
     selectedId: null,
 
+    confidenceThreshold: 0,
+
     // --- Undo/Redo History ---
     _past: [],
     _future: [],
@@ -48,6 +50,18 @@ export const useAnnotationStore = create((set, get) => ({
     // --- Tool ---
     setTool: (tool) => set({ tool }),
 
+    // --- Confidence Threshold ---
+    setConfidenceThreshold: (threshold) => {
+        const num =
+            typeof threshold === "number"
+                ? threshold
+                : typeof threshold === "string" && threshold.trim() !== ""
+                  ? Number(threshold)
+                  : 0;
+        const val = Number.isFinite(num) ? Math.max(0, Math.min(1, num > 1 ? num / 100 : num)) : 0;
+        set({ confidenceThreshold: val });
+    },
+
     // --- Server Data (no history — external source of truth) ---
     setAnnotationsFromServer: (items) =>
         set({
@@ -60,6 +74,7 @@ export const useAnnotationStore = create((set, get) => ({
                 confidence: it.confidence,
             })),
             selectedId: null,
+            confidenceThreshold: 0,
             _past: [],
             _future: [],
         }),
@@ -85,6 +100,41 @@ export const useAnnotationStore = create((set, get) => ({
             selectedId: state.selectedId === id ? null : state.selectedId,
         })),
 
+    removeAnnotationsBelowConfidence: (minConfidence) => {
+        const raw =
+            typeof minConfidence === "number" && Number.isFinite(minConfidence)
+                ? minConfidence
+                : typeof minConfidence === "string" &&
+                    minConfidence.trim() !== "" &&
+                    !Number.isNaN(Number(minConfidence))
+                  ? Number(minConfidence)
+                  : minConfidence === undefined
+                    ? get().confidenceThreshold
+                    : 0;
+        const threshold =
+            typeof raw === "number" && Number.isFinite(raw)
+                ? Math.max(0, Math.min(1, raw > 1 ? raw / 100 : raw))
+                : 0;
+        if (threshold <= 0) return 0;
+
+        const { annotations } = get();
+        const toRemove = annotations.filter(
+            (it) => it.confidence != null && it.source !== "manual" && it.confidence < threshold
+        );
+        if (toRemove.length === 0) return 0;
+
+        const removedIds = new Set(toRemove.map((it) => it.id));
+        const remaining = annotations.filter((it) => !removedIds.has(it.id));
+
+        set((state) => ({
+            ...pushHistory(state),
+            annotations: remaining,
+            selectedId: removedIds.has(state.selectedId) ? null : state.selectedId,
+        }));
+
+        return toRemove.length;
+    },
+
     selectAnnotation: (id) => set({ selectedId: id }),
 
     reset: () =>
@@ -92,6 +142,7 @@ export const useAnnotationStore = create((set, get) => ({
             tool: "select",
             annotations: [],
             selectedId: null,
+            confidenceThreshold: 0,
             _past: [],
             _future: [],
         }),
