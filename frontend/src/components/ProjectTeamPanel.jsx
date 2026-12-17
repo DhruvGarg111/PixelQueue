@@ -38,7 +38,7 @@ export function ProjectTeamPanel({ projectId, canManage }) {
         let cancelled = false;
         const timeout = setTimeout(
             () =>
-                searchUsers(lookup)
+                searchUsers(lookup, projectId)
                     .then((rows) => {
                         if (!cancelled) setMatches(rows);
                     })
@@ -51,7 +51,7 @@ export function ProjectTeamPanel({ projectId, canManage }) {
             cancelled = true;
             clearTimeout(timeout);
         };
-    }, [canManage, lookup]);
+    }, [canManage, lookup, projectId]);
 
     async function handleInvite(event) {
         event.preventDefault();
