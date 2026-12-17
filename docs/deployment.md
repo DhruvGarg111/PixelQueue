@@ -11,7 +11,8 @@ worker scaling.
 api  frontend  minio  minio-init  postgres  redis  worker
 ~~~
 
-There are six long-running services and one initializer:
+There are six long-running compatibility services and one initializer. The
+optional `compact` profile runs one application container plus PostgreSQL:
 
 - postgres:16-alpine stores authoritative application state.
 - redis:7-alpine is the Celery broker/result backend and project SSE bus.
@@ -21,6 +22,9 @@ There are six long-running services and one initializer:
 - worker runs Celery auto-label and export tasks with in-process ML.
 - frontend serves the Vite production build through Nginx and proxies API/SSE
   paths when those paths are used by the browser.
+- compact (profile): FastAPI serves the Vite build, leases PostgreSQL jobs, and
+  stores objects in the `compact_objects` volume. It does not depend on Redis,
+  MinIO, or the separate frontend service.
 
 The development Compose ports bind to 127.0.0.1:
 
@@ -72,6 +76,23 @@ http://localhost:5173. See the root [README](../README.md) for the complete
 first-run sequence, credentials, frontend-local workflow, and data-reset
 warning.
 
+### Compact single-node profile
+
+Use the compact profile when one process family should own the local object
+volume:
+
+~~~bash
+docker compose --profile compact up -d --build postgres compact
+curl http://localhost:8010/readyz
+~~~
+
+Set a non-placeholder `LOCAL_STORAGE_URL_SECRET` before sharing the service.
+Set `COMPACT_PUBLIC_BASE_URL` to the externally reachable origin when the
+service is not accessed at `http://localhost:8010`; signed local upload and
+download targets use this value.
+The profile sets `STORAGE_BACKEND=local`, `JOB_BACKEND=database`, and
+`EVENT_BACKEND=database`; `DEPLOYMENT_MODE=multi` is rejected by configuration.
+
 ## Production configuration
 
 Use a deployment-specific secret store rather than committing .env. At a
@@ -81,17 +102,26 @@ minimum:
 - replace JWT_SECRET_KEY with a high-entropy secret;
 - set AUTH_COOKIE_SECURE=true and serve the app through HTTPS;
 - set explicit browser origins in CORS_ORIGIN (never *);
-- replace default MinIO access and secret keys;
-- set MINIO_PUBLIC_ENDPOINT to the HTTPS endpoint reachable by browsers for
-  presigned upload/download URLs;
-- set VITE_API_URL to the public API origin before building the frontend;
-- use durable, backed-up PostgreSQL and MinIO volumes;
+- if a reverse proxy sets client-IP headers, set TRUSTED_PROXY_IPS to its
+  explicit IP/CIDR range; production otherwise uses the direct peer address
+  for rate limiting;
+- when `STORAGE_BACKEND=minio`, replace default MinIO access and secret keys
+  and set `MINIO_PUBLIC_ENDPOINT` to the HTTPS endpoint reachable by browsers
+  for presigned upload/download URLs;
+- when running the demo seeder, set `SEED_ADMIN_PASSWORD`,
+  `SEED_REVIEWER_PASSWORD`, and `SEED_ANNOTATOR_PASSWORD` to strong unique
+  values and set `ALLOW_PRODUCTION_SEED=true`. The seeder refuses to
+  auto-generate or print credentials in production;
+- leave `VITE_API_URL` empty when FastAPI serves the SPA from the same origin;
+- use durable, backed-up PostgreSQL and object volumes (`compact_objects` for
+  local mode);
 - place API, frontend, MinIO, and metrics behind the required network controls;
 - provide a real reverse proxy/TLS termination layer because Compose does not
   include one.
 
 Production settings validation rejects placeholder JWT secrets, insecure
-cookies, wildcard CORS, and default MinIO credentials.
+cookies, wildcard CORS, and default credentials for the selected storage
+backend.
 
 ## Migrations and backups
 
@@ -120,13 +150,16 @@ docker compose exec api alembic -c api/alembic.ini history
 docker compose exec api alembic -c api/alembic.ini upgrade head
 ~~~
 
-The current head is revision 20260623_0005.
+The current head is revision `20260902_0009` (`auto_label_integrity`),
+following `20260830_0008` (`idx_job_queue_expired_lease`),
+`20260830_0007` (`upload_intents` and `images.mime_type`), and
+`20260830_0006` (job queue and project-event outbox).
 
 ## Health, metrics, and logs
 
 - /healthz is a lightweight liveness endpoint.
-- /readyz checks PostgreSQL and the MinIO bucket and is used by the API
-  healthcheck.
+- /readyz checks PostgreSQL and the configured storage backend and is used by
+  the API healthcheck.
 - /metrics is admin-authenticated and exposes API Prometheus metrics.
 - The worker serves Prometheus metrics on its internal WORKER_METRICS_PORT
   (default 9101).
@@ -140,20 +173,20 @@ system, or log retention. Add them in the deployment environment as needed.
 
 | Symptom | Likely cause and response |
 | --- | --- |
-| Job creation returns 503 with dispatch_failed | Redis broker unavailable. Restore Redis and retry; the API marks the known failed dispatch instead of leaving a false queued job. |
+| Job creation returns 503 with dispatch_failed | Celery broker unavailable while `JOB_BACKEND=celery`. Restore Redis and retry; the API marks the known failed dispatch instead of leaving a false queued job. |
 | Export fails with an S3 error category | MinIO is unavailable or the object is missing. Check bucket access and object retention, then retry. |
 | Auto-label fails with fallback disabled | YOLO inference failed and AUTO_LABEL_FALLBACK=false; inspect the worker error and either repair model/runtime inputs or enable the explicit fallback. |
 | Completed auto-label reports applied: false, stale: true | Manual work changed the image while inference ran. This is an intentional conflict-safe outcome. |
-| SSE disconnects | Expected best-effort behavior. The frontend reconnects and re-fetches authoritative project state. |
+| SSE disconnects | The frontend reconnects with `Last-Event-ID`; retained outbox rows replay, then authoritative project state is re-fetched. |
 | Frontend shows an API/network error | Check VITE_API_URL, CORS_ORIGIN, browser reachability of the API, and the Nginx/API logs. |
 
 ## Scaling notes
 
 - PostgreSQL and MinIO are stateful and require persistent storage and backup
   procedures.
-- Redis may be restarted without losing authoritative annotation state, but
-  queued task durability and event delivery depend on its persistence and
-  deployment policy.
+- Redis may be restarted without losing authoritative annotation, queue, or
+  outbox state when the database adapters are enabled. Celery/Redis remains a
+  rollback path during migration.
 - Worker tasks use late acknowledgements, a prefetch multiplier of one,
   idempotent job rows, and bounded retries. Scale workers only after sizing CPU
   and memory for the ML provider.
