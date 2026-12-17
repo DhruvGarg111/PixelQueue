@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useAuthStore } from "../store/authStore";
 import { useProjectList } from "../hooks/useProjectList";
 import { ProjectCard } from "../components/ProjectCard";
@@ -42,6 +42,21 @@ export function ProjectsPage() {
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
     const [deleteTarget, setDeleteTarget] = useState(null);
+    const [searchQuery, setSearchQuery] = useState("");
+    const [sortMode, setSortMode] = useState("recent");
+
+    const visibleProjects = useMemo(() => {
+        const query = searchQuery.trim().toLowerCase();
+        return [...projects]
+            .filter((project) => {
+                if (!query) return true;
+                return `${project.name} ${project.description || ""}`.toLowerCase().includes(query);
+            })
+            .sort((left, right) => {
+                if (sortMode === "name") return left.name.localeCompare(right.name);
+                return new Date(right.created_at).getTime() - new Date(left.created_at).getTime();
+            });
+    }, [projects, searchQuery, sortMode]);
 
     async function handleCreate(event) {
         event.preventDefault();
@@ -60,32 +75,71 @@ export function ProjectsPage() {
     return (
         <div className="h-full overflow-y-auto">
             <div className="mx-auto w-full max-w-[1200px] space-y-8 px-5 py-8 sm:px-6 lg:px-8 lg:py-12">
-                <PageHeader
-                    title="Your Projects"
-                    description="Organize annotation work, coordinate reviews, and keep every export close at hand."
-                    actions={
-                        <>
-                            <Badge variant="outline">
-                                {projects.length} {projects.length === 1 ? "project" : "projects"}
-                            </Badge>
-                            <Button onClick={() => setCreateOpen(true)}>
-                                <span
-                                    className="material-symbols-outlined text-[18px]"
-                                    aria-hidden="true"
+                <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-gradient-to-br from-primary-subtle/70 via-surface to-accent-subtle/40 p-6 shadow-xs backdrop-blur-md sm:p-8">
+                    <PageHeader
+                        eyebrow="Workspace"
+                        title="Your Projects"
+                        description="Organize annotation work, coordinate reviews, and keep every export close at hand."
+                        actions={
+                            <>
+                                <Badge
+                                    variant="outline"
+                                    className="rounded-full bg-surface/90 px-3 py-1 font-mono backdrop-blur-xs"
                                 >
-                                    add
-                                </span>
-                                New Project
-                            </Button>
-                        </>
-                    }
-                />
+                                    {projects.length}{" "}
+                                    {projects.length === 1 ? "project" : "projects"}
+                                </Badge>
+                                <Button
+                                    onClick={() => setCreateOpen(true)}
+                                    className="rounded-full shadow-sm shadow-primary/25"
+                                >
+                                    <span
+                                        className="material-symbols-outlined text-[18px]"
+                                        aria-hidden="true"
+                                    >
+                                        add
+                                    </span>
+                                    New Project
+                                </Button>
+                            </>
+                        }
+                    />
+                </div>
                 {status && (
                     <div
                         role="status"
-                        className={`rounded-lg border px-4 py-3 text-sm ${isErrorStatus ? "border-danger-light bg-danger-light text-danger" : "border-success-light bg-success-light text-success"}`}
+                        className={`rounded-xl border px-4 py-3 text-sm shadow-xs backdrop-blur-xs ${isErrorStatus ? "border-danger/20 bg-danger-light text-danger" : "border-success/20 bg-success-light text-success"}`}
                     >
                         {status}
+                    </div>
+                )}
+                {projects.length > 0 && (
+                    <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface/85 p-3 shadow-xs backdrop-blur-md sm:flex-row sm:items-center">
+                        <label className="sr-only" htmlFor="project-search">
+                            Search projects
+                        </label>
+                        <Input
+                            id="project-search"
+                            value={searchQuery}
+                            onChange={(event) => setSearchQuery(event.target.value)}
+                            placeholder="Search projects"
+                            className="rounded-xl sm:max-w-sm"
+                        />
+                        <label className="sr-only" htmlFor="project-sort">
+                            Sort projects
+                        </label>
+                        <select
+                            id="project-sort"
+                            value={sortMode}
+                            onChange={(event) => setSortMode(event.target.value)}
+                            className="h-10 rounded-xl border border-line-hover bg-surface px-3 text-sm text-ink outline-none transition-all focus:border-primary focus:shadow-focus"
+                        >
+                            <option value="recent">Recently created</option>
+                            <option value="name">Name A-Z</option>
+                        </select>
+                        <span className="text-xs text-secondary sm:ml-auto" aria-live="polite">
+                            {visibleProjects.length} shown
+                        </span>
                     </div>
                 )}
                 {initializing ? (
@@ -107,9 +161,20 @@ export function ProjectsPage() {
                             </Button>
                         }
                     />
+                ) : visibleProjects.length === 0 ? (
+                    <EmptyState
+                        icon="search_off"
+                        title="No matching projects"
+                        description="Try a different search term or clear the filter."
+                        action={
+                            <Button variant="outline" onClick={() => setSearchQuery("")}>
+                                Clear search
+                            </Button>
+                        }
+                    />
                 ) : (
                     <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                        {projects.map((project) => (
+                        {visibleProjects.map((project) => (
                             <ProjectCard
                                 key={project.id}
                                 project={project}
