@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock
+from starlette.requests import Request
 from app.main import app
 from app.api.deps import get_db
 
@@ -28,3 +29,43 @@ def test_login_rate_limiting():
         assert "rate limit exceeded" in response.text.lower()
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def _request(peer: str, **headers) -> Request:
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+        "client": (peer, 1234),
+        "server": ("testserver", 80),
+        "scheme": "http",
+    }
+    return Request(scope)
+
+
+def test_production_rate_limit_ignores_untrusted_forwarded_headers(monkeypatch):
+    from app.core import rate_limit
+
+    monkeypatch.setattr(
+        rate_limit,
+        "settings",
+        MagicMock(app_env="production", trusted_proxy_ips=""),
+    )
+    request = _request("10.0.0.9", **{"X-Forwarded-For": "198.51.100.4"})
+    assert rate_limit.get_remote_address_proxy_aware(request) == "10.0.0.9"
+
+
+def test_production_rate_limit_accepts_forwarded_chain_from_trusted_proxy(monkeypatch):
+    from app.core import rate_limit
+
+    monkeypatch.setattr(
+        rate_limit,
+        "settings",
+        MagicMock(app_env="production", trusted_proxy_ips="10.0.0.0/24"),
+    )
+    request = _request(
+        "10.0.0.9",
+        **{"X-Forwarded-For": "198.51.100.4, 10.0.0.9"},
+    )
+    assert rate_limit.get_remote_address_proxy_aware(request) == "198.51.100.4"
