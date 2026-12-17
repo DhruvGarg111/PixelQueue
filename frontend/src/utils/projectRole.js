@@ -34,3 +34,8 @@ export function canSeeReview(role) {
     // Backend min_role=reviewer: reviewers and admins.
     return roleRank(role) >= ROLE_RANK.reviewer;
 }
+
+export function canCreateExport(role) {
+    // Backend min_role=reviewer for export creation
+    return roleRank(role) >= ROLE_RANK.reviewer;
+}
