@@ -44,14 +44,14 @@ export function AppShell() {
                 <div className="flex min-w-0 items-center gap-5">
                     <Link
                         to="/projects"
-                        className="flex shrink-0 items-center gap-2.5 rounded-lg"
+                        className="group flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-none"
                         aria-label="PixelQueue projects"
                     >
                         <span className="shell-mark" aria-hidden="true">
                             <span className="shell-mark-core" />
                         </span>
                         <span className="hidden sm:block">
-                            <span className="shell-wordmark font-display text-[15px] font-bold tracking-[-0.04em]">
+                            <span className="shell-wordmark font-display text-[15px] font-bold tracking-[-0.04em] transition-colors group-hover:text-primary">
                                 PixelQueue
                             </span>
                             <span className="shell-caption xl:block">annotation operations</span>
@@ -64,7 +64,7 @@ export function AppShell() {
                     <DropdownMenuTrigger asChild>
                         <button
                             type="button"
-                            className="ml-3 flex shrink-0 items-center gap-2 rounded-full p-1 transition-colors hover:bg-muted"
+                            className="ml-3 flex shrink-0 items-center gap-2 rounded-full p-1 transition-all hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
                             aria-label="Account menu"
                         >
                             <Avatar name={displayName} />
