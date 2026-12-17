@@ -12,17 +12,19 @@ export function ToolStrip() {
     const setTool = useAnnotationStore((state) => state.setTool);
     return (
         <aside
-            className="flex w-13 shrink-0 flex-col items-center gap-2 border-r border-line bg-surface py-3"
+            className="flex w-14 shrink-0 flex-col items-center gap-2.5 border-r border-line bg-surface/85 py-4 shadow-xs backdrop-blur-md"
             aria-label="Annotation tools"
         >
-            {TOOLS.map((item) => (
-                <ToolButton
-                    key={item.id}
-                    {...item}
-                    active={tool === item.id}
-                    onClick={() => setTool(item.id)}
-                />
-            ))}
+            <div className="flex flex-col items-center gap-2">
+                {TOOLS.map((item) => (
+                    <ToolButton
+                        key={item.id}
+                        {...item}
+                        active={tool === item.id}
+                        onClick={() => setTool(item.id)}
+                    />
+                ))}
+            </div>
         </aside>
     );
 }
