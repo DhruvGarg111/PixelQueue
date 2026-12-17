@@ -71,9 +71,9 @@ npm ci
 npm run dev
 ~~~
 
-The client defaults to http://localhost:8000 through VITE_API_URL. The
-production frontend image receives the same variable as a build argument, so a
-non-local deployment must set it before docker compose build frontend.
+The client uses same-origin relative `/api` paths by default; Vite proxies them
+to `http://localhost:8000` during local development. Set `VITE_API_URL` only
+for an intentionally split frontend/API deployment.
 
 Useful frontend checks from frontend/:
 
@@ -166,7 +166,7 @@ python -m uvicorn app.main:app --app-dir api --reload --host 0.0.0.0 --port 8000
 Run a local worker in a second terminal:
 
 ~~~bash
-celery -A worker.worker_tasks:celery worker --loglevel=INFO --concurrency=1 --pool=solo
+celery -A worker.worker_tasks:celery worker --loglevel=INFO --concurrency=1 --pool=solo --beat
 ~~~
 
 These commands require compatible host-side environment values and the
@@ -235,3 +235,16 @@ services, jobs, or user-facing behavior. For changes to shared functions,
 classes, or methods, run the repository's GitNexus impact analysis before
 editing and the change analysis after the work. Treat an UNKNOWN result as
 unresolved and confirm it with source search.
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on push to `main` and
+`implement/*` branches and on pull requests targeting `main`:
+
+- **Backend job**: installs `.[api,worker,dev]`, runs `ruff check .`, and
+  `pytest`.
+- **Frontend job**: runs `npm ci`, `npm run format:check`, `npm run lint`,
+  `npm test`, and `npm run build` from `frontend/`.
+
+All checks must pass before merging. The CI workflow mirrors the local quality
+gates described above.
