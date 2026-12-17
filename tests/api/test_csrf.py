@@ -85,3 +85,31 @@ def test_csrf_ignored_for_bearer_auth():
     finally:
         app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_csrf_ignored_for_local_presigned_upload():
+    """Signed upload capabilities authenticate the direct browser PUT."""
+    try:
+        client.cookies.set("pixelqueue_access", "valid_cookie_value")
+        response = client.put(
+            "/api/v1/storage/upload/projects/demo/images/object",
+            content=b"not-an-image",
+        )
+        # The route may be disabled in the default MinIO configuration, but
+        # it must not be rejected by the session-CSRF guard first.
+        assert response.status_code != 403
+    finally:
+        client.cookies.clear()
+
+
+def test_csrf_enforced_for_refresh_cookie_without_access_cookie():
+    try:
+        client.cookies.set("pixelqueue_refresh", "valid_refresh_cookie")
+        response = client.post(
+            "/api/v1/auth/refresh",
+            json={},
+        )
+        assert response.status_code == 403
+        assert response.json()["detail"] == "CSRF validation failed"
+    finally:
+        client.cookies.clear()
