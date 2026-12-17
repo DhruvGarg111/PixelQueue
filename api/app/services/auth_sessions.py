@@ -42,7 +42,10 @@ def validate_refresh_session(db: Session, refresh_token: str) -> tuple[User, Aut
     if not session_id or not user_id:
         raise AuthSessionError("invalid refresh token")
 
-    session = db.get(AuthSession, session_id)
+    # Refresh-token rotation must be serialized per session.  Without a row
+    # lock, two concurrent requests can both validate the same token before
+    # either request revokes it, allowing the token to be replayed twice.
+    session = db.get(AuthSession, session_id, with_for_update=True)
     if not session or str(session.user_id) != str(user_id):
         raise AuthSessionError("invalid refresh token")
     if session.revoked_at is not None:
@@ -65,3 +68,23 @@ def revoke_auth_session(session: AuthSession) -> None:
     session.last_used_at = now
     if session.revoked_at is None:
         session.revoked_at = now
+
+
+def purge_expired_auth_sessions(db: Session, *, retention_days: int = 7) -> int:
+    """Purge expired and long-revoked auth session rows."""
+    from sqlalchemy import and_, or_
+
+    cutoff = _now()
+    revoked_cutoff = cutoff - timedelta(days=retention_days)
+    deleted = (
+        db.query(AuthSession)
+        .filter(
+            or_(
+                AuthSession.expires_at < cutoff,
+                and_(AuthSession.revoked_at.is_not(None), AuthSession.revoked_at < revoked_cutoff),
+            )
+        )
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return deleted
