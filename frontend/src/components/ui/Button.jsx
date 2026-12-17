@@ -9,19 +9,20 @@ const buttonVariants = cva(
         variants: {
             variant: {
                 default:
-                    "border border-primary bg-primary text-white shadow-sm hover:border-primary-hover hover:bg-primary-hover",
-                destructive: "border border-danger bg-danger text-white shadow-sm hover:bg-red-700",
+                    "border border-primary bg-primary text-white shadow-sm shadow-primary/20 hover:border-primary-hover hover:bg-primary-hover",
+                destructive:
+                    "border border-danger bg-danger text-white shadow-sm hover:border-red-600 hover:bg-red-600",
                 outline:
-                    "border border-line-hover bg-surface text-ink shadow-xs hover:border-primary/45 hover:bg-primary-subtle hover:text-primary",
+                    "border border-line-hover bg-surface/90 text-ink shadow-xs backdrop-blur-xs hover:border-primary/45 hover:bg-primary-subtle hover:text-primary",
                 secondary:
-                    "border border-line bg-muted text-ink shadow-xs hover:border-line-hover hover:bg-hover",
-                ghost: "border border-transparent bg-transparent text-secondary hover:bg-hover hover:text-ink",
+                    "border border-line bg-muted/80 text-ink shadow-xs hover:border-line-hover hover:bg-muted",
+                ghost: "border border-transparent bg-transparent text-secondary hover:bg-muted hover:text-ink",
                 link: "border-transparent bg-transparent px-0 text-primary underline-offset-4 hover:underline",
-                brand: "border border-primary bg-primary text-white shadow-sm hover:border-primary-hover hover:bg-primary-hover",
+                brand: "border border-transparent bg-gradient-to-r from-primary via-indigo-600 to-accent text-white shadow-sm shadow-primary/25 hover:opacity-95",
             },
             size: {
                 default: "h-10 px-4 text-sm",
-                sm: "h-8 px-3 text-xs",
+                sm: "h-9 px-3 text-xs",
                 lg: "h-11 px-5 text-sm",
                 icon: "h-9 w-9 p-0",
             },
