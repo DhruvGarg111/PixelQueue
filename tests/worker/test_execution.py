@@ -34,8 +34,8 @@ def test_begin_job_transitions_to_running_and_counts_attempts():
     assert job.started_at is not None
     assert job.attempt_count == 1
 
-    begin_job(job)
-    assert job.attempt_count == 2
+    assert begin_job(job) is False
+    assert job.attempt_count == 1
 
 
 def test_begin_job_is_idempotent_for_completed_jobs():
@@ -92,7 +92,22 @@ def test_retry_or_fail_marks_exhausted_job_failed():
     exhausted = make_job(status=JobStatus.running, attempt_count=4)
 
     assert retry_or_fail(retrying, error) is True
-    assert retrying.status == JobStatus.running
+    assert retrying.status == JobStatus.queued
     assert retry_or_fail(exhausted, error) is False
     assert exhausted.status == JobStatus.failed
     assert exhausted.finished_at is not None
+
+
+def test_begin_job_allows_resume_on_worker_redelivery():
+    job = make_job(status=JobStatus.running, attempt_count=1)
+    assert begin_job(job, allow_resume=True, max_attempts=4) is True
+    assert job.status == JobStatus.running
+    assert job.attempt_count == 2
+
+
+def test_begin_job_fails_exhausted_running_job_on_redelivery():
+    job = make_job(status=JobStatus.running, attempt_count=4)
+    assert begin_job(job, allow_resume=True, max_attempts=4) is False
+    assert job.status == JobStatus.failed
+    assert "exceeded maximum attempts" in job.error_text
+    assert job.finished_at is not None
