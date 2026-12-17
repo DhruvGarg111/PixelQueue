@@ -13,6 +13,8 @@ class PresignUploadResponse(BaseModel):
     object_key: str
     upload_url: str
     expires_in: int
+    method: str = "PUT"
+    headers: dict[str, str] = Field(default_factory=dict)
 
 
 class CommitUploadRequest(BaseModel):
