@@ -31,15 +31,53 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def begin_job(job) -> bool:
-    """queued -> running. Returns False (idempotent) when already completed."""
-    if job.status == JobStatus.completed:
+def begin_job(job, db=None, *, allow_resume: bool = False, max_attempts: int = MAX_JOB_ATTEMPTS) -> bool:
+    """Atomically transition a queued job to running, or resume a running job on redelivery.
+
+    When a SQLAlchemy session is supplied, the domain row is reloaded with a
+    row lock before checking its state. This closes the duplicate-delivery
+    race while preserving the small, object-only helper used by unit tests.
+    If allow_resume is True, a job already marked 'running' (e.g. from Celery
+    worker crash redelivery) can be resumed unless max_attempts is exceeded.
+    """
+    if db is not None:
+        model = type(job)
+        locked = (
+            db.query(model)
+            .filter(model.id == job.id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+        if locked is None:
+            return False
+        job = locked
+
+    if job.status == JobStatus.running and allow_resume:
+        current_attempts = job.attempt_count or 0
+        if current_attempts >= max_attempts:
+            fail_job(job, RuntimeError(f"exceeded maximum attempts ({max_attempts}) on worker redelivery"))
+            return False
+        job.attempt_count = current_attempts + 1
+        return True
+
+    if job.status != JobStatus.queued:
         return False
     job.status = JobStatus.running
     if hasattr(job, "started_at") and job.started_at is None:
         job.started_at = _now()
     job.attempt_count = (job.attempt_count or 0) + 1
     return True
+
+
+def lock_attempt(db, model, job_id, attempt):
+    """Fence work and failure handling against a replacement delivery.
+
+    Hold the domain row lock until commit/rollback, including artifact writes.
+    A replacement claiming the row between transactions invalidates this token.
+    """
+    return (db.query(model).filter_by(id=job_id, status=JobStatus.running, attempt_count=attempt)
+            .populate_existing().with_for_update().one_or_none())
 
 
 def complete_job(job) -> None:
@@ -64,8 +102,12 @@ def is_transient_dependency_error(exc: Exception) -> bool:
 
 
 def retry_or_fail(job, exc: Exception, *, max_attempts: int = MAX_JOB_ATTEMPTS) -> bool:
-    """Return True while retry budget remains; otherwise mark the job failed."""
+    """Requeue while retry budget remains; otherwise mark the job failed."""
     if (job.attempt_count or 0) < max_attempts:
+        # The next delivery must be able to pass begin_job's state check.
+        job.status = JobStatus.queued
+        job.error_text = None
+        job.finished_at = None
         return True
     fail_job(job, exc)
     return False
