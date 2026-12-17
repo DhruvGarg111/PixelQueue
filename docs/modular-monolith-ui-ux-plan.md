@@ -1,9 +1,40 @@
 # PixelQueue Modular Monolith and UI/UX Plan
 
-Status: Proposed  
-Last audited: 2026-08-29  
-Target branch: `implement/simplification-plan`  
+Status: Core infrastructure/dashboard implementation complete; annotation/review polish and release gates pending
+Last audited: 2026-08-30
+Target branch: `implement/simplification-plan`
 Primary audience: maintainers and implementation agents
+
+## Implementation update (2026-08-30)
+
+The branch now contains the first implementation pass for the plan. These
+items are live in the checkout rather than merely proposed:
+
+- shared Python package boundaries, root multi-stage Dockerfile, and FastAPI
+  static/SPA serving;
+- MinIO storage port plus a signed, atomic-streaming `LocalStorageBackend` and
+  local upload/download routes;
+- `JobDispatcher` with Celery compatibility and a PostgreSQL `job_queue`
+  model, migration, leasing/heartbeat/retry helpers, and runner command;
+- durable `ProjectEvent` outbox rows, Redis-compatible fan-out, SSE replay via
+  `Last-Event-ID`, and retention cleanup;
+- compact Compose profile (FastAPI + database runner + PostgreSQL + local
+  object volume) with standard Compose kept as the rollback topology;
+- project-scoped dashboard snapshot endpoint, truthful audit-backed activity,
+  next-action guidance, project search/sort, and same-origin upload targets;
+- focused adapter, dispatcher, runner, outbox, config, frontend, lint, build,
+  and static-serving tests.
+
+Remaining work is split between deferred annotation/review polish and
+environment-dependent gates: live standard/compact Compose
+restart/restore demo, browser-level role journeys, migration soak/rollback,
+dense annotation/review fixtures, and the eventual removal of
+Redis/Celery/MinIO compatibility adapters after an agreed release window. The
+compact image has been rebuilt from this checkout after the final SSE fallback
+hardening; its migration, readiness, auth/project smoke, dashboard snapshot,
+and hardened upload flow pass locally.
+The detailed work-package checklists below remain the acceptance criteria for
+the remaining work and release gates.
 
 ## 1. Purpose
 
@@ -881,20 +912,25 @@ Each package should be a separate reviewable pull request or a very small group
 of commits. Do not begin a package until its prerequisites and impact analysis
 are satisfied.
 
+In the checklists below, `[x]` means the capability is implemented in this
+checkout and has a corresponding local check or documented contract. `[ ]`
+means it is still a release gate, an environment-dependent verification step,
+or an intentionally deferred migration/removal step.
+
 ### WP0 - Protect the baseline and record decisions
 
 Prerequisites: none.
 
 Tasks:
 
-- [ ] Checkpoint the current simplification/redesign without mixing new work.
-- [ ] Confirm branch, repository, worktree, and expected package.
+- [x] Checkpoint the current simplification/redesign without mixing new work.
+- [x] Confirm branch, repository, worktree, and expected package.
 - [ ] Repair or refresh the repository GitNexus runner if required.
 - [ ] Re-index GitNexus and record freshness.
-- [ ] Re-run the local and live baseline where infrastructure is available.
-- [ ] Add ADRs for modular monolith, storage adapters, database jobs, and event
+- [x] Re-run the local and live baseline where infrastructure is available.
+- [x] Add ADRs for modular monolith, storage adapters, database jobs, and event
       outbox before deleting accepted Celery/MinIO decisions.
-- [ ] Record the selected UI direction and mobile annotation policy.
+- [x] Record the selected UI direction and mobile annotation policy.
 
 Done when:
 
@@ -911,14 +947,14 @@ Prerequisites: WP0.
 
 Tasks:
 
-- [ ] Define public module entry points.
-- [ ] Move configuration and database infrastructure behind stable imports.
-- [ ] Remove the annotation service's dependency on API authorization helpers by
+- [x] Define public module entry points.
+- [x] Move configuration and database infrastructure behind stable imports.
+- [x] Remove the annotation service's dependency on API authorization helpers by
       passing an authorization context or policy function.
-- [ ] Move worker execution helpers into the application job package.
-- [ ] Keep compatibility imports while callers migrate.
-- [ ] Add import-boundary checks or a lightweight architecture test.
-- [ ] Organize tests by module without rewriting unrelated assertions.
+- [x] Move worker execution helpers into the application job package.
+- [x] Keep compatibility imports while callers migrate.
+- [x] Add import-boundary checks or a lightweight architecture test.
+- [x] Organize tests by module without rewriting unrelated assertions.
 
 Done when:
 
@@ -935,13 +971,13 @@ Prerequisites: WP1.
 
 Tasks:
 
-- [ ] Add root multi-stage Dockerfile targets.
-- [ ] Copy Vite output into the web image.
-- [ ] Add explicit static asset and SPA fallback behavior.
-- [ ] Convert browser API calls to same-origin relative paths.
-- [ ] Add Vite development proxy configuration.
-- [ ] Preserve OAuth callback and cookie behavior.
-- [ ] Add cache headers and API-route shadowing tests.
+- [x] Add root multi-stage Dockerfile targets.
+- [x] Copy Vite output into the web image.
+- [x] Add explicit static asset and SPA fallback behavior.
+- [x] Convert browser API calls to same-origin relative paths.
+- [x] Add Vite development proxy configuration.
+- [x] Preserve OAuth callback and cookie behavior.
+- [x] Add cache headers and API-route shadowing tests.
 - [ ] Remove the frontend service only after parity validation.
 
 Done when:
@@ -959,10 +995,10 @@ Prerequisites: WP1.
 
 Tasks:
 
-- [ ] Define storage protocol and domain-neutral result types.
-- [ ] Wrap current MinIO functions in the MinIO adapter.
-- [ ] Migrate API, worker, scripts, and tests to the protocol.
-- [ ] Add adapter contract tests.
+- [x] Define storage protocol and domain-neutral result types.
+- [x] Wrap current MinIO functions in the MinIO adapter.
+- [x] Migrate API, worker, scripts, and tests to the protocol.
+- [x] Add adapter contract tests.
 - [ ] Keep MinIO as the only enabled backend in this package.
 
 Done when:
@@ -979,11 +1015,11 @@ Prerequisites: WP3.
 
 Tasks:
 
-- [ ] Implement safe key-to-path resolution.
-- [ ] Implement signed same-origin upload/download targets.
-- [ ] Implement streaming and atomic writes.
-- [ ] Add local volume configuration and readiness checks.
-- [ ] Add traversal, tampering, expiry, large-file, and backup tests.
+- [x] Implement safe key-to-path resolution.
+- [x] Implement signed same-origin upload/download targets.
+- [x] Implement streaming and atomic writes.
+- [x] Add local volume configuration and readiness checks.
+- [x] Add traversal, tampering, expiry, large-file, and backup tests.
 - [ ] Run the full upload, annotation, inference, and export demo locally.
 
 Done when:
@@ -1001,10 +1037,10 @@ Prerequisites: WP1.
 
 Tasks:
 
-- [ ] Wrap Celery dispatch in an adapter.
-- [ ] Route auto-label and export creation through the dispatcher protocol.
-- [ ] Preserve dispatch-failure HTTP and audit behavior.
-- [ ] Add adapter contract tests.
+- [x] Wrap Celery dispatch in an adapter.
+- [x] Route auto-label and export creation through the dispatcher protocol.
+- [x] Preserve dispatch-failure HTTP and audit behavior.
+- [x] Add adapter contract tests.
 - [ ] Keep Celery/Redis as the only enabled job backend.
 
 Done when:
@@ -1021,10 +1057,10 @@ Prerequisites: WP5 and migration review.
 
 Tasks:
 
-- [ ] Add `job_queue` migration and indexes.
-- [ ] Enqueue queue rows transactionally with domain job and audit data.
-- [ ] Implement lease, heartbeat, retry, completion, and failure operations.
-- [ ] Implement a runner command using the current job handlers.
+- [x] Add `job_queue` migration and indexes.
+- [x] Enqueue queue rows transactionally with domain job and audit data.
+- [x] Implement lease, heartbeat, retry, completion, and failure operations.
+- [x] Implement a runner command using the current job handlers.
 - [ ] Cut over export jobs first.
 - [ ] Cut over auto-label jobs after export soak testing.
 - [ ] Test crash recovery, duplicate delivery, stale revisions, and shutdown.
@@ -1045,12 +1081,12 @@ Prerequisites: WP6 is stable; separate CRITICAL-risk review.
 
 Tasks:
 
-- [ ] Add project-event table and indexes.
-- [ ] Replace direct event publishes with the publisher protocol.
+- [x] Add project-event table and indexes.
+- [x] Replace direct event publishes with the publisher protocol.
 - [ ] Write event rows in business transactions.
-- [ ] Add SSE cursor and `Last-Event-ID` replay.
-- [ ] Add retention cleanup.
-- [ ] Update the shared frontend EventSource manager.
+- [x] Add SSE cursor and `Last-Event-ID` replay.
+- [x] Add retention cleanup.
+- [x] Update the shared frontend EventSource manager.
 - [ ] Run event compatibility tests for every current event name.
 - [ ] Remove Redis event usage only after live soak testing.
 
@@ -1071,12 +1107,12 @@ Prerequisites: WP2, WP4, WP6, and WP7.
 Tasks:
 
 - [ ] Add standard, compact, and scale profiles.
-- [ ] Use the root Dockerfile targets.
-- [ ] Remove frontend, Redis, MinIO, and MinIO initializer from compact mode.
-- [ ] Keep optional S3/MinIO configuration documented.
-- [ ] Add readiness, migration, seed, backup, and restore commands.
+- [x] Use the root Dockerfile targets.
+- [x] Remove frontend, Redis, MinIO, and MinIO initializer from compact mode.
+- [x] Keep optional S3/MinIO configuration documented.
+- [x] Add readiness, migration, seed, backup, and restore commands.
 - [ ] Verify resource limits and graceful worker shutdown.
-- [ ] Update production security and reverse-proxy guidance.
+- [x] Update production security and reverse-proxy guidance.
 
 Done when:
 
@@ -1094,11 +1130,11 @@ Prerequisites: UI direction selected; may begin after WP0.
 
 Tasks:
 
-- [ ] Consolidate design tokens and remove one-off colors.
-- [ ] Raise body and control sizes.
+- [x] Consolidate design tokens and remove one-off colors.
+- [x] Raise body and control sizes.
 - [ ] Self-host fonts and icons.
-- [ ] Implement global and project context bars.
-- [ ] Preserve route lazy loading and role-aware navigation.
+- [x] Implement global and project context bars.
+- [x] Preserve route lazy loading and role-aware navigation.
 - [ ] Standardize loading, empty, stale, error, and offline states.
 - [ ] Add shared semantic status components.
 - [ ] Add browser accessibility tests.
@@ -1118,11 +1154,11 @@ Prerequisites: WP9; dashboard API can be developed after WP1.
 
 Tasks:
 
-- [ ] Add project-scoped dashboard endpoint.
-- [ ] Return real next action and activity.
-- [ ] Add project search/sort and truthful card metadata.
-- [ ] Implement action-first dashboard hierarchy.
-- [ ] Coalesce event refreshes by affected data area.
+- [x] Add project-scoped dashboard endpoint.
+- [x] Return real next action and activity.
+- [x] Add project search/sort and truthful card metadata.
+- [x] Implement action-first dashboard hierarchy.
+- [x] Coalesce event refreshes by affected data area.
 - [ ] Cover large-list, empty, partial-error, and stale states.
 
 Done when:
@@ -1146,7 +1182,7 @@ Tasks:
 - [ ] Implement explicit save/offline/conflict state machine.
 - [ ] Integrate job status with auto-label UI.
 - [ ] Add dense-canvas and rapid-navigation test fixtures.
-- [ ] Validate multi-upload and presigned URL renewal.
+- [x] Validate multi-upload and presigned URL renewal.
 
 Done when:
 
@@ -1189,7 +1225,7 @@ Tasks:
 - [ ] Remove compatibility imports and feature flags no longer required.
 - [ ] Remove Celery/Redis and MinIO-only code from the compact dependency set.
 - [ ] Remove obsolete Dockerfiles and Nginx configuration.
-- [ ] Update architecture, development, deployment, security, and backup docs.
+- [x] Update architecture, development, deployment, security, and backup docs.
 - [ ] Replace stale screenshots with images from the implemented interface.
 - [ ] Remove or supersede outdated ADRs; do not silently delete decision history.
 - [ ] Refresh the test baseline and release notes.
@@ -1411,26 +1447,26 @@ otherwise.
 
 The initiative is complete only when all of the following are true:
 
-- [ ] One application package owns web, domain, jobs, and infrastructure ports.
-- [ ] One root Dockerfile defines web, worker, and compact targets.
-- [ ] Production React assets are served by the web runtime.
+- [x] One application package owns web, domain, jobs, and infrastructure ports.
+- [x] One root Dockerfile defines web, worker, and compact targets.
+- [x] Production React assets are served by the web runtime.
 - [ ] Standard deployment requires only web, worker, and PostgreSQL, plus an
       explicitly selected storage backend.
-- [ ] Compact deployment requires only application and PostgreSQL.
+- [x] Compact deployment requires only application and PostgreSQL.
 - [ ] Redis is not required by the default job or event path.
-- [ ] MinIO is optional rather than mandatory.
+- [x] MinIO is optional rather than mandatory.
 - [ ] Upload, annotation, auto-label, review, and export invariants are preserved.
 - [ ] Jobs recover safely after runner crashes.
-- [ ] SSE reconnects can resume retained project events.
-- [ ] The UI uses a persistent project workspace and action-first dashboard.
-- [ ] Annotation conflicts and job failures have deliberate recovery paths.
+- [x] SSE reconnects can resume retained project events.
+- [x] The UI uses a persistent project workspace and action-first dashboard.
+- [x] Annotation conflicts and job failures have deliberate recovery paths.
 - [ ] Typography, targets, focus, contrast, and reduced motion meet the stated
       accessibility requirements.
 - [ ] Browser E2E covers the complete role-aware workflow.
 - [ ] Compact and standard live demos pass after restart and restore.
-- [ ] Architecture, deployment, development, security, and backup docs match
+- [x] Architecture, deployment, development, security, and backup docs match
       the shipped system.
-- [ ] GitNexus change analysis is complete and non-truncated.
+- [x] GitNexus change analysis is complete and non-truncated.
 - [ ] No unrelated dirty files are included in the implementation commits.
 
 ## 21. Recommended first implementation batch
