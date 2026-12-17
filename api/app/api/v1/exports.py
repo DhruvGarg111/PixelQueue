@@ -53,6 +53,21 @@ def create_export(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid export format") from exc
 
+    active_export = (
+        db.query(ExportJob)
+        .filter(
+            ExportJob.project_id == project_id,
+            ExportJob.format == export_format,
+            ExportJob.status.in_([JobStatus.queued, JobStatus.running]),
+        )
+        .first()
+    )
+    if active_export:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"an export job for format '{export_format.value}' is already {active_export.status.value}",
+        )
+
     job = ExportJob(project_id=project_id, format=export_format, status=JobStatus.queued, summary_jsonb={})
 
     try:
@@ -76,6 +91,18 @@ def create_export(
     return _to_response(job)
 
 
+def query_project_exports(db: Session, project_id: UUID, limit: int = 100) -> list[ExportJobResponse]:
+    """Query export jobs bounded by limit and presign only returned rows (PQ-22)."""
+    rows = (
+        db.query(ExportJob)
+        .filter(ExportJob.project_id == project_id)
+        .order_by(ExportJob.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [_to_response(r) for r in rows]
+
+
 @router.get("/projects/{project_id}/exports", response_model=list[ExportJobResponse])
 def list_exports(
     project_id: UUID,
@@ -83,14 +110,7 @@ def list_exports(
     db: Session = Depends(get_db),
 ) -> list[ExportJobResponse]:
     require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
-    rows = (
-        db.query(ExportJob)
-        .filter(ExportJob.project_id == project_id)
-        .order_by(ExportJob.created_at.desc())
-        .limit(100)
-        .all()
-    )
-    return [_to_response(r) for r in rows]
+    return query_project_exports(db, project_id, limit=100)
 
 
 @router.get("/exports/{export_id}", response_model=ExportJobResponse)
