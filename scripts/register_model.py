@@ -35,17 +35,21 @@ def main() -> None:
     if not version:
         version = datetime.now(timezone.utc).strftime("%Y.%m.%d.%H%M%S")
 
-    provider = "yolo_seg" if report.get("provider") == "ultralytics" else "cv_fallback"
+    if report.get("provider") != "ultralytics":
+        raise RuntimeError(
+            "training report does not contain a verified Ultralytics artifact; "
+            "refusing to register a fallback or failed model"
+        )
+    provider = "yolo_seg"
     artifact_path = Path(str(report.get("artifact", "")))
     if not artifact_path.exists():
         raise FileNotFoundError(f"Model artifact missing at {artifact_path}")
 
     object_key = f"models/{_sanitize_model_name(name)}/{version}/model.pt"
-    import io
 
-    get_storage_backend().put_stream(
+    get_storage_backend().put_file(
         object_key,
-        io.BytesIO(artifact_path.read_bytes()),
+        str(artifact_path),
         content_type="application/octet-stream",
     )
 
