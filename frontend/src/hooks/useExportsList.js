@@ -38,6 +38,14 @@ export const useExportsList = (projectId) => {
     // the authoritative state is re-fetched after each event.
     const handleExportEvent = useCallback(
         (body) => {
+            if (body.event === "resync_required") {
+                return load()
+                    .then(() => true)
+                    .catch((error) => {
+                        setStatus(getErrorMessage(error, "Failed refreshing exports"));
+                        return false;
+                    });
+            }
             if (
                 body.event === "export_queued" ||
                 body.event === "export_completed" ||
