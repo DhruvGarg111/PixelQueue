@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Group, Image as KonvaImage, Layer, Line, Rect, Stage } from "react-konva";
+import { Group, Image as KonvaImage, Layer, Line, Rect, Stage, Text } from "react-konva";
 import useImage from "use-image";
 import { useAnnotationStore } from "../store/annotationStore";
-import { denormalizeBBox, denormalizePolygon, normalizePoint } from "./geometry";
+import {
+    denormalizeBBox,
+    denormalizePolygon,
+    normalizePoint,
+    translatePolygonPoints,
+} from "./geometry";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 
-const ACTIVE_STROKE = "#7C3AED";
-const IDLE_STROKE = "rgba(124,58,237,0.68)";
-const DIM_STROKE = "rgba(124,58,237,0.22)";
+const ACTIVE_STROKE = "#6366F1";
+const IDLE_STROKE = "rgba(99,102,241,0.72)";
+const DIM_STROKE = "rgba(99,102,241,0.25)";
 const DRAFT_STROKE = "#8B5CF6";
 const ZOOM_STEP = 0.15;
 const MIN_ZOOM = 0.25;
@@ -40,17 +45,29 @@ export function CanvasStage({
     highlightedId = null,
     dimNonSelected = false,
     onSelectAnnotation = null,
+    confidenceThreshold: confidenceThresholdOverride = null,
 }) {
     const [image] = useImage(imageUrl, "anonymous");
     const tool = useAnnotationStore((s) => s.tool);
     const storeAnnotations = useAnnotationStore((s) => s.annotations);
     const storeSelectedId = useAnnotationStore((s) => s.selectedId);
+    const storeConfidenceThreshold = useAnnotationStore((s) => s.confidenceThreshold);
     const addAnnotation = useAnnotationStore((s) => s.addAnnotation);
     const updateAnnotation = useAnnotationStore((s) => s.updateAnnotation);
     const selectAnnotation = useAnnotationStore((s) => s.selectAnnotation);
 
     const annotations = annotationsOverride ?? storeAnnotations;
     const selectedId = highlightedId ?? storeSelectedId;
+    const rawThreshold =
+        confidenceThresholdOverride !== undefined && confidenceThresholdOverride !== null
+            ? confidenceThresholdOverride
+            : annotationsOverride
+              ? 0
+              : (storeConfidenceThreshold ?? 0);
+    const normalizedThreshold =
+        typeof rawThreshold === "number" && Number.isFinite(rawThreshold)
+            ? Math.max(0, Math.min(1, rawThreshold > 1 ? rawThreshold / 100 : rawThreshold))
+            : 0;
 
     const [draftBox, setDraftBox] = useState(null);
     const [draftPolygon, setDraftPolygon] = useState([]);
@@ -61,6 +78,7 @@ export function CanvasStage({
     // --- Zoom & Pan state ---
     const [zoom, setZoom] = useState(1);
     const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
+    const [panMode, setPanMode] = useState(false);
 
     const zoomIn = useCallback(() => setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP)), []);
     const zoomOut = useCallback(() => setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP)), []);
@@ -71,6 +89,33 @@ export function CanvasStage({
 
     // Wire keyboard shortcuts
     useKeyboardShortcuts({ onZoomIn: zoomIn, onZoomOut: zoomOut, onZoomReset: zoomReset });
+
+    useEffect(() => {
+        const handleKeyDown = (event) => {
+            if (readOnly || event.code !== "Space" || event.repeat) return;
+            const target = event.target;
+            if (
+                target?.isContentEditable ||
+                ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)
+            ) {
+                return;
+            }
+            event.preventDefault();
+            setPanMode(true);
+        };
+        const handleKeyUp = (event) => {
+            if (event.code === "Space") setPanMode(false);
+        };
+        const handleBlur = () => setPanMode(false);
+        window.addEventListener("keydown", handleKeyDown);
+        window.addEventListener("keyup", handleKeyUp);
+        window.addEventListener("blur", handleBlur);
+        return () => {
+            window.removeEventListener("keydown", handleKeyDown);
+            window.removeEventListener("keyup", handleKeyUp);
+            window.removeEventListener("blur", handleBlur);
+        };
+    }, [readOnly]);
 
     useEffect(() => {
         if (!containerRef.current || typeof ResizeObserver === "undefined") return;
@@ -119,7 +164,7 @@ export function CanvasStage({
     }
 
     function onMouseDown(evt) {
-        if (readOnly) return;
+        if (readOnly || panMode) return;
         const p = stagePoint(evt);
         if (!p) return;
         if (tool === "bbox") {
@@ -139,7 +184,7 @@ export function CanvasStage({
     }
 
     function onMouseMove(evt) {
-        if (readOnly) return;
+        if (readOnly || panMode) return;
         if (!draftBox || tool !== "bbox") return;
         const p = stagePoint(evt);
         if (!p) return;
@@ -147,7 +192,7 @@ export function CanvasStage({
     }
 
     function onMouseUp() {
-        if (readOnly) return;
+        if (readOnly || panMode) return;
         if (!draftBox || tool !== "bbox") return;
         const x = Math.min(draftBox.x1, draftBox.x2);
         const y = Math.min(draftBox.y1, draftBox.y2);
@@ -209,40 +254,144 @@ export function CanvasStage({
                 if (ann.geometry.type === "bbox") {
                     const g = ann.geometry;
                     const bbox = denormalizeBBox(g, displayWidth, displayHeight);
+                    const isSelected = selectedId === ann.id;
+                    const confText =
+                        ann.confidence != null ? ` · ${Math.round(ann.confidence * 100)}%` : "";
+                    const labelText = `${ann.label || "object"}${confText}`;
+                    const badgeWidth = Math.max(
+                        36 / zoom,
+                        labelText.length * (6.2 / zoom) + 10 / zoom
+                    );
+                    const badgeHeight = 15 / zoom;
+                    const handleSize = 6 / zoom;
+
+                    const badgeX = Math.max(0, Math.min(displayWidth - badgeWidth, bbox.x));
+                    const badgeY = Math.max(0, bbox.y - 17 / zoom);
+
+                    const isBelowThreshold = Boolean(
+                        normalizedThreshold > 0 &&
+                        ann.confidence != null &&
+                        ann.source !== "manual" &&
+                        ann.confidence < normalizedThreshold
+                    );
+
                     return (
-                        <Rect
+                        <Group
                             key={ann.id}
-                            x={bbox.x}
-                            y={bbox.y}
-                            width={bbox.w}
-                            height={bbox.h}
-                            stroke={highlightStroke(ann)}
-                            strokeWidth={2 / zoom}
-                            draggable={isInteractive && tool === "select"}
+                            opacity={isBelowThreshold ? 0.3 : 1}
+                            draggable={isInteractive && tool === "select" && !panMode}
                             onClick={() =>
                                 readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id)
                             }
                             onDragEnd={(evt) => {
-                                const nx = evt.target.x() / displayWidth;
-                                const ny = evt.target.y() / displayHeight;
+                                const dx = evt.target.x();
+                                const dy = evt.target.y();
+                                evt.target.x(0);
+                                evt.target.y(0);
                                 updateAnnotation(ann.id, {
                                     geometry: {
                                         ...g,
-                                        x: Math.max(0, Math.min(1 - g.w, nx)),
-                                        y: Math.max(0, Math.min(1 - g.h, ny)),
+                                        x: Math.max(0, Math.min(1 - g.w, g.x + dx / displayWidth)),
+                                        y: Math.max(0, Math.min(1 - g.h, g.y + dy / displayHeight)),
                                     },
                                 });
                             }}
-                        />
+                        >
+                            <Rect
+                                x={bbox.x}
+                                y={bbox.y}
+                                width={bbox.w}
+                                height={bbox.h}
+                                stroke={highlightStroke(ann)}
+                                strokeWidth={2 / zoom}
+                                dash={isBelowThreshold ? [4 / zoom, 3 / zoom] : undefined}
+                                fill={
+                                    isSelected ? "rgba(99,102,241,0.15)" : "rgba(99,102,241,0.04)"
+                                }
+                            />
+                            {isSelected && (
+                                <Group listening={false}>
+                                    <Rect
+                                        x={bbox.x - handleSize / 2}
+                                        y={bbox.y - handleSize / 2}
+                                        width={handleSize}
+                                        height={handleSize}
+                                        fill="#FFFFFF"
+                                        stroke={ACTIVE_STROKE}
+                                        strokeWidth={1.5 / zoom}
+                                    />
+                                    <Rect
+                                        x={bbox.x + bbox.w - handleSize / 2}
+                                        y={bbox.y - handleSize / 2}
+                                        width={handleSize}
+                                        height={handleSize}
+                                        fill="#FFFFFF"
+                                        stroke={ACTIVE_STROKE}
+                                        strokeWidth={1.5 / zoom}
+                                    />
+                                    <Rect
+                                        x={bbox.x - handleSize / 2}
+                                        y={bbox.y + bbox.h - handleSize / 2}
+                                        width={handleSize}
+                                        height={handleSize}
+                                        fill="#FFFFFF"
+                                        stroke={ACTIVE_STROKE}
+                                        strokeWidth={1.5 / zoom}
+                                    />
+                                    <Rect
+                                        x={bbox.x + bbox.w - handleSize / 2}
+                                        y={bbox.y + bbox.h - handleSize / 2}
+                                        width={handleSize}
+                                        height={handleSize}
+                                        fill="#FFFFFF"
+                                        stroke={ACTIVE_STROKE}
+                                        strokeWidth={1.5 / zoom}
+                                    />
+                                </Group>
+                            )}
+                            {(ann.confidence != null || isSelected) && (
+                                <Group x={badgeX} y={badgeY} listening={false}>
+                                    <Rect
+                                        width={badgeWidth}
+                                        height={badgeHeight}
+                                        fill={isSelected ? ACTIVE_STROKE : "rgba(15,23,42,0.88)"}
+                                        cornerRadius={2 / zoom}
+                                    />
+                                    <Text
+                                        text={labelText}
+                                        fontSize={10 / zoom}
+                                        fontFamily="monospace"
+                                        fill="#FFFFFF"
+                                        x={4 / zoom}
+                                        y={2.5 / zoom}
+                                    />
+                                </Group>
+                            )}
+                        </Group>
                     );
                 }
 
                 const g = ann.geometry;
                 const points = denormalizePolygon(g, displayWidth, displayHeight);
+                const isSelected = selectedId === ann.id;
+                const isBelowThreshold = Boolean(
+                    normalizedThreshold > 0 &&
+                    ann.confidence != null &&
+                    ann.source !== "manual" &&
+                    ann.confidence < normalizedThreshold
+                );
+                const confText =
+                    ann.confidence != null ? ` · ${Math.round(ann.confidence * 100)}%` : "";
+                const labelText = `${ann.label || "object"}${confText}`;
+                const badgeWidth = Math.max(36 / zoom, labelText.length * (6.2 / zoom) + 10 / zoom);
+                const badgeHeight = 15 / zoom;
+                const handleSize = 5 / zoom;
+
                 return (
                     <Group
                         key={ann.id}
-                        draggable={isInteractive && tool === "select"}
+                        opacity={isBelowThreshold ? 0.3 : 1}
+                        draggable={isInteractive && tool === "select" && !panMode}
                         onClick={() =>
                             readOnly ? onSelectAnnotation?.(ann.id) : selectAnnotation(ann.id)
                         }
@@ -254,10 +403,11 @@ export function CanvasStage({
                             updateAnnotation(ann.id, {
                                 geometry: {
                                     ...g,
-                                    points: g.points.map((pt) => ({
-                                        x: Math.max(0, Math.min(1, pt.x + dx / displayWidth)),
-                                        y: Math.max(0, Math.min(1, pt.y + dy / displayHeight)),
-                                    })),
+                                    points: translatePolygonPoints(
+                                        g.points,
+                                        dx / displayWidth,
+                                        dy / displayHeight
+                                    ),
                                 },
                             });
                         }}
@@ -267,12 +417,49 @@ export function CanvasStage({
                             closed
                             stroke={highlightStroke(ann)}
                             strokeWidth={2 / zoom}
-                            fill={
-                                selectedId === ann.id
-                                    ? "rgba(124,58,237,0.16)"
-                                    : "rgba(124,58,237,0.07)"
-                            }
+                            dash={isBelowThreshold ? [4 / zoom, 3 / zoom] : undefined}
+                            fill={isSelected ? "rgba(99,102,241,0.18)" : "rgba(99,102,241,0.06)"}
                         />
+                        {isSelected && points.length >= 2 && (
+                            <Group listening={false}>
+                                {Array.from({ length: Math.floor(points.length / 2) }).map(
+                                    (_, i) => (
+                                        <Rect
+                                            key={i}
+                                            x={points[i * 2] - handleSize / 2}
+                                            y={points[i * 2 + 1] - handleSize / 2}
+                                            width={handleSize}
+                                            height={handleSize}
+                                            fill="#FFFFFF"
+                                            stroke={ACTIVE_STROKE}
+                                            strokeWidth={1.2 / zoom}
+                                        />
+                                    )
+                                )}
+                            </Group>
+                        )}
+                        {(ann.confidence != null || isSelected) && points.length >= 2 && (
+                            <Group
+                                x={Math.max(0, Math.min(displayWidth - badgeWidth, points[0]))}
+                                y={Math.max(0, points[1] - 17 / zoom)}
+                                listening={false}
+                            >
+                                <Rect
+                                    width={badgeWidth}
+                                    height={badgeHeight}
+                                    fill={isSelected ? ACTIVE_STROKE : "rgba(15,23,42,0.88)"}
+                                    cornerRadius={2 / zoom}
+                                />
+                                <Text
+                                    text={labelText}
+                                    fontSize={10 / zoom}
+                                    fontFamily="monospace"
+                                    fill="#FFFFFF"
+                                    x={4 / zoom}
+                                    y={2.5 / zoom}
+                                />
+                            </Group>
+                        )}
                     </Group>
                 );
             }),
@@ -284,22 +471,24 @@ export function CanvasStage({
             displayWidth,
             displayHeight,
             readOnly,
+            panMode,
             selectAnnotation,
             updateAnnotation,
             onSelectAnnotation,
             highlightStroke,
+            normalizedThreshold,
         ]
     );
 
     return (
         <div className="relative flex h-full w-full items-center justify-center" ref={containerRef}>
-            <div className="relative overflow-hidden rounded-lg border border-line bg-surface shadow-md">
+            <div className="canvas-container-shadow relative overflow-hidden rounded-2xl border border-line bg-surface">
                 {/* Floating zoom controls stay attached to the canvas, out of the workspace chrome. */}
-                <div className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-lg border border-line bg-surface/95 p-1 shadow-md backdrop-blur">
+                <div className="absolute bottom-3.5 right-3.5 z-10 flex items-center gap-1 rounded-full border border-line/80 bg-surface/90 p-1 shadow-md backdrop-blur-md">
                     <button
                         type="button"
                         onClick={zoomOut}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink"
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-secondary transition-colors hover:bg-muted/80 hover:text-ink"
                         title="Zoom out (Ctrl+-)"
                         aria-label="Zoom out"
                     >
@@ -310,7 +499,7 @@ export function CanvasStage({
                     <button
                         type="button"
                         onClick={zoomReset}
-                        className="flex h-7 min-w-12 items-center justify-center rounded-md px-2 font-mono text-[10px] font-medium text-secondary hover:bg-muted hover:text-ink"
+                        className="flex h-7 min-w-12 items-center justify-center rounded-full px-2 font-mono text-[10px] font-medium text-secondary transition-colors hover:bg-muted/80 hover:text-ink"
                         title="Reset zoom (Ctrl+0)"
                     >
                         {Math.round(zoom * 100)}%
@@ -318,7 +507,7 @@ export function CanvasStage({
                     <button
                         type="button"
                         onClick={zoomIn}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink"
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-secondary transition-colors hover:bg-muted/80 hover:text-ink"
                         title="Zoom in (Ctrl++)"
                         aria-label="Zoom in"
                     >
@@ -329,7 +518,7 @@ export function CanvasStage({
                     <button
                         type="button"
                         onClick={zoomReset}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink"
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-secondary transition-colors hover:bg-muted/80 hover:text-ink"
                         title="Fit to image"
                         aria-label="Fit to image"
                     >
@@ -346,6 +535,19 @@ export function CanvasStage({
                     scaleY={zoom}
                     x={stagePos.x}
                     y={stagePos.y}
+                    draggable={panMode && !readOnly}
+                    onDragMove={(event) => {
+                        const stage = event.target.getStage();
+                        if (event.target === stage) {
+                            setStagePos({ x: stage.x(), y: stage.y() });
+                        }
+                    }}
+                    onDragEnd={(event) => {
+                        const stage = event.target.getStage();
+                        if (event.target === stage) {
+                            setStagePos({ x: stage.x(), y: stage.y() });
+                        }
+                    }}
                     onMouseDown={onMouseDown}
                     onMouseMove={onMouseMove}
                     onMouseUp={onMouseUp}
@@ -379,12 +581,12 @@ export function CanvasStage({
                 </Stage>
             </div>
             {!readOnly && tool === "polygon" && draftPolygon.length > 0 && (
-                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-primary-light bg-surface/95 px-4 py-2 text-xs font-medium text-primary shadow-md backdrop-blur">
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border border-primary/25 bg-surface/95 px-4 py-2 text-xs font-semibold text-primary shadow-lg shadow-primary/10 backdrop-blur-md">
                     Click to add points. Double-click or click near first point to finish polygon.
                 </div>
             )}
             {!readOnly && tool === "bbox" && (
-                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-primary-light bg-surface/95 px-4 py-2 text-xs font-medium text-primary shadow-md backdrop-blur">
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border border-primary/25 bg-surface/95 px-4 py-2 text-xs font-semibold text-primary shadow-lg shadow-primary/10 backdrop-blur-md">
                     Drag to create a bounding box. Switch to select tool to reposition.
                 </div>
             )}
