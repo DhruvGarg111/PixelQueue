@@ -28,7 +28,6 @@ from app.models import (
     Annotation,
     AnnotationSource,
     AnnotationStatus,
-    AnnotationVersion,
     AutoLabelJob,
     Image,
     JobStatus,
@@ -39,7 +38,9 @@ from app.models import (
     TaskStatus,
     User,
 )
+from app.schemas.annotation import AnnotationWriteItem
 from app.services.audit import write_audit_log
+from app.services.events import record_project_event
 
 
 class RevisionConflictError(Exception):
@@ -54,6 +55,25 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def serialize_annotation_view(row: Annotation) -> dict:
+    """Serialize an Annotation entity into a JSON-compatible dict matching AnnotationView."""
+    return {
+        "id": str(row.id),
+        "project_id": str(row.project_id),
+        "image_id": str(row.image_id),
+        "label": row.label,
+        "geometry": row.geometry_jsonb,
+        "source": row.source.value if hasattr(row.source, "value") else str(row.source),
+        "status": row.status.value if hasattr(row.status, "value") else str(row.status),
+        "confidence": float(row.confidence) if row.confidence is not None else None,
+        "revision": row.revision,
+        "created_by": str(row.created_by) if row.created_by else None,
+        "updated_by": str(row.updated_by) if row.updated_by else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
 Authorize = Callable[..., ProjectMembership | None]
 
 
@@ -64,11 +84,23 @@ def _lock_image(db: Session, image_id) -> Image:
     return image
 
 
-def _task_after_save(db: Session, image_id, actor: User) -> None:
+def _task_after_save(
+    db: Session,
+    image_id,
+    actor: User,
+    *,
+    has_annotations: bool,
+    no_objects: bool = False,
+) -> None:
     task = db.query(Task).filter(Task.image_id == image_id).one_or_none()
     if not task:
         return
-    task.status = TaskStatus.in_review
+    # PQ-21: Saving an empty draft leaves the task in_progress so it does not enter review unreviewable.
+    # Only a submission with annotations OR an explicit no-objects declaration moves to in_review.
+    if has_annotations or no_objects:
+        task.status = TaskStatus.in_review
+    else:
+        task.status = TaskStatus.in_progress
     if task.assigned_to is None:
         task.assigned_to = actor.id
 
@@ -125,17 +157,6 @@ def _insert_annotation_rows(
             revision=revision,
         )
         db.add(annotation)
-        db.add(
-            AnnotationVersion(
-                annotation_id=annotation_id,
-                revision=revision,
-                geometry_jsonb=annotation.geometry_jsonb,
-                label=annotation.label,
-                source=annotation.source,
-                status=annotation.status,
-                changed_by=actor.id,
-            )
-        )
         inserted.append(annotation)
     return inserted
 
@@ -177,17 +198,6 @@ def _copy_current_annotation_rows(
             updated_at=changed_at if changed else current.updated_at,
         )
         db.add(annotation)
-        db.add(
-            AnnotationVersion(
-                annotation_id=annotation_id,
-                revision=revision,
-                geometry_jsonb=annotation.geometry_jsonb,
-                label=annotation.label,
-                source=annotation.source,
-                status=annotation.status,
-                changed_by=actor.id,
-            )
-        )
         copied[current.id] = annotation
     return copied
 
@@ -216,6 +226,7 @@ def save_annotation_revision(
     items: list,
     actor: User,
     authorize: Authorize,
+    no_objects: bool = False,
 ) -> tuple[list[Annotation], int]:
     """Insert a complete new revision of annotations for an image.
 
@@ -234,15 +245,28 @@ def save_annotation_revision(
     inserted = _insert_annotation_rows(db, image=image, revision=new_revision, items=items, actor=actor)
 
     image.annotation_revision = new_revision
-    _task_after_save(db, image.id, actor)
+    _task_after_save(
+        db,
+        image.id,
+        actor,
+        has_annotations=len(inserted) > 0,
+        no_objects=no_objects,
+    )
+    action_name = "task_no_objects_declared" if (len(inserted) == 0 and no_objects) else "annotations_saved"
     write_audit_log(
         db,
         actor_id=actor.id,
         project_id=image.project_id,
         entity_type="annotation_bundle",
         entity_id=image.id,
-        action="annotations_saved",
-        payload={"revision": new_revision, "count": len(inserted)},
+        action=action_name,
+        payload={"revision": new_revision, "count": len(inserted), "no_objects": no_objects},
+    )
+    record_project_event(
+        db,
+        image.project_id,
+        action_name,
+        {"image_id": str(image.id), "revision": new_revision, "count": len(inserted), "no_objects": no_objects},
     )
     db.commit()
     return inserted, new_revision
@@ -275,56 +299,107 @@ def apply_auto_label_revision(
     base_revision = job.base_revision
     if base_revision is not None and int(image.annotation_revision) != int(base_revision):
         job.status = JobStatus.completed
-        job.result_jsonb = {**job.result_jsonb, "applied": False, "stale": True}
+        job.result_jsonb = {
+            **(job.result_jsonb or {}),
+            "applied": False,
+            "stale": True,
+            "current_revision": int(image.annotation_revision),
+        }
         job.finished_at = _now()
         return job, False
 
     new_revision = int(image.annotation_revision) + 1
+    actor_id = getattr(job, "requested_by", None) or image.uploaded_by
     inserted: list[Annotation] = []
-    for pred in items:
+
+    # Preserve any existing annotations from the base revision so auto-label
+    # supplements user work rather than silently destroying it.
+    existing_rows = (
+        db.query(Annotation)
+        .filter(
+            Annotation.image_id == image.id,
+            Annotation.revision == image.annotation_revision,
+        )
+        .all()
+    )
+    for current in existing_rows:
         annotation_id = uuid4()
         annotation = Annotation(
             id=annotation_id,
             project_id=image.project_id,
             image_id=image.id,
-            label=pred.get("label", "object"),
-            geometry_jsonb=pred["geometry"],
+            label=current.label,
+            geometry_jsonb=current.geometry_jsonb,
+            source=current.source,
+            status=current.status,
+            confidence=current.confidence,
+            created_by=current.created_by,
+            updated_by=current.updated_by,
+            revision=new_revision,
+            created_at=current.created_at,
+            updated_at=current.updated_at,
+        )
+        db.add(annotation)
+        inserted.append(annotation)
+
+    for pred in items:
+        # Model output is untrusted input too. Validate geometry/label/confidence
+        # with the same bounds as manual writes before creating any rows. Skip
+        # individual invalid predictions rather than failing the whole job.
+        try:
+            validated = AnnotationWriteItem.model_validate(
+                {
+                    "label": pred.get("label", "object"),
+                    "geometry": pred.get("geometry"),
+                    "source": "auto",
+                    "status": "draft",
+                    "confidence": pred.get("confidence", 0.0),
+                }
+            )
+        except Exception:
+            continue
+        annotation_id = uuid4()
+        annotation = Annotation(
+            id=annotation_id,
+            project_id=image.project_id,
+            image_id=image.id,
+            label=validated.label,
+            geometry_jsonb=validated.geometry.model_dump(mode="json"),
             source=AnnotationSource.auto,
             status=AnnotationStatus.draft,
-            confidence=float(pred.get("confidence", 0.0)),
-            created_by=image.uploaded_by,
-            updated_by=image.uploaded_by,
+            confidence=validated.confidence,
+            created_by=actor_id,
+            updated_by=actor_id,
             revision=new_revision,
         )
         db.add(annotation)
-        db.add(
-            AnnotationVersion(
-                annotation_id=annotation_id,
-                revision=new_revision,
-                geometry_jsonb=annotation.geometry_jsonb,
-                label=annotation.label,
-                source=annotation.source,
-                status=annotation.status,
-                changed_by=image.uploaded_by,
-            )
-        )
         inserted.append(annotation)
 
     image.annotation_revision = new_revision
     task = db.query(Task).filter(Task.image_id == image.id).one_or_none()
     if task:
-        task.status = TaskStatus.in_review
+        # An empty inference result is not a reviewer submission. Keep the
+        # task available for an explicit no-objects declaration instead of
+        # creating an unreviewable in_review task.
+        task.status = TaskStatus.in_review if inserted else TaskStatus.in_progress
     write_audit_log(
         db,
-        actor_id=image.uploaded_by,
+        actor_id=actor_id,
         project_id=image.project_id,
         entity_type="auto_label_job",
         entity_id=job.id,
         action="auto_label_applied",
-        payload={"revision": new_revision, "count": len(inserted)},
+        payload={"revision": new_revision, "count": len(inserted), "requested_by": str(actor_id)},
     )
     job.status = JobStatus.completed
-    job.result_jsonb = {**job.result_jsonb, "applied": True, "stale": False, "count": len(inserted)}
+    job.result_jsonb = {
+        **(job.result_jsonb or {}),
+        "applied": True,
+        "stale": False,
+        "count": len(inserted),
+        "revision": new_revision,
+        "annotations": [serialize_annotation_view(a) for a in inserted],
+    }
     job.finished_at = _now()
     return job, True
 
@@ -403,6 +478,16 @@ def review_annotation(
             "comment": comment,
             "previous_annotation_id": str(annotation.id),
             "current_annotation_id": str(reviewed.id),
+            "revision": new_revision,
+        },
+    )
+    record_project_event(
+        db,
+        annotation.project_id,
+        "annotation_reviewed",
+        {
+            "annotation_id": str(annotation.id),
+            "action": action,
             "revision": new_revision,
         },
     )
@@ -506,7 +591,98 @@ def bulk_review_annotations(
         action="annotations_bulk_reviewed",
         payload={"count": len(rows), "revision": image.annotation_revision},
     )
+    record_project_event(
+        db,
+        project_id,
+        "annotations_bulk_reviewed",
+        {
+            "image_id": str(image_id),
+            "revision": image.annotation_revision,
+            "count": len(reviewed),
+            "annotation_ids": [str(a.id) for a in reviewed],
+        },
+    )
     db.commit()
     for annotation in reviewed:
         db.refresh(annotation)
     return reviewed
+
+
+def review_task(
+    db: Session,
+    *,
+    task_id,
+    action: str,
+    comment: str | None,
+    actor: User,
+    authorize: Authorize,
+) -> Task:
+    """Review a task directly (e.g. for no-objects negative submissions) (PQ-21).
+
+    PQ-09: Never advance a revision without creating a complete snapshot.
+    Current annotation rows are copied into the new revision so that
+    approving/rejecting a task does not make existing annotations disappear.
+    """
+    task = db.query(Task).filter(Task.id == task_id).with_for_update().one_or_none()
+    if not task:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
+    authorize(task.project_id, min_role=ProjectRole.reviewer)
+
+    if action not in {"approve", "reject"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid review action")
+
+    image = _lock_image(db, task.image_id)
+
+    # PQ-09: Copy current annotations into the new revision to avoid data loss.
+    current_rows = (
+        db.query(Annotation)
+        .filter(
+            Annotation.image_id == image.id,
+            Annotation.revision == image.annotation_revision,
+        )
+        .all()
+    )
+    if action == "approve":
+        # Direct task approval is reserved for an explicit no-objects
+        # submission. Non-empty bundles must be reviewed annotation by
+        # annotation so draft data cannot silently disappear from exports.
+        if task.status != TaskStatus.in_review or current_rows:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="only an in-review no-objects task can be approved directly",
+            )
+        task.status = TaskStatus.done
+    else:
+        task.status = TaskStatus.in_progress
+        task.assigned_to = None
+
+    new_revision = int(image.annotation_revision) + 1
+    _copy_current_annotation_rows(
+        db,
+        image=image,
+        revision=new_revision,
+        current_rows=current_rows,
+        actor=actor,
+        status_overrides={},
+    )
+
+    image.annotation_revision = new_revision
+
+    write_audit_log(
+        db,
+        actor_id=actor.id,
+        project_id=task.project_id,
+        entity_type="task",
+        entity_id=task.id,
+        action=f"task_{action}",
+        payload={"comment": comment, "revision": image.annotation_revision},
+    )
+    record_project_event(
+        db,
+        task.project_id,
+        f"task_{action}",
+        {"task_id": str(task.id), "image_id": str(image.id), "status": task.status.value},
+    )
+    db.commit()
+    db.refresh(task)
+    return task
