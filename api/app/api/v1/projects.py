@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_project_role
 from app.core.security import normalize_email
 from app.db.session import get_db
-from app.models import Image, Project, ProjectMembership, ProjectRole, Task, TaskStatus, User
+from app.models import ExportJob, Image, Project, ProjectMembership, ProjectRole, Task, TaskStatus, UploadIntent, User
 from app.schemas.image import ImageResponse, TaskResponse, TaskStatsResponse
 from app.schemas.project import (
     MembershipResponse,
@@ -18,6 +18,7 @@ from app.schemas.project import (
 from app.services.audit import write_audit_log
 from app.core.config import get_settings
 from app.storage import get_storage_backend
+from app.api.v1.exports import query_project_exports
 
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -145,18 +146,42 @@ def delete_project(
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project not found")
 
-    db.delete(project)
+    project_name = project.name
 
+    # Collect storage object keys before deleting database rows
+    image_keys = [
+        row[0] for row in db.query(Image.object_key).filter(Image.project_id == project_id).all() if row[0]
+    ]
+    export_keys = [
+        row[0] for row in db.query(ExportJob.object_key).filter(ExportJob.project_id == project_id).all() if row[0]
+    ]
+    intent_keys = [
+        row[0] for row in db.query(UploadIntent.object_key).filter(UploadIntent.project_id == project_id).all() if row[0]
+    ]
+    keys_to_delete = image_keys + export_keys + intent_keys
+
+    # Write audit log before deleting project to preserve foreign key integrity
     write_audit_log(
         db,
         actor_id=current_user.id,
-        project_id=project_id,
+        project_id=None,
         entity_type="project",
         entity_id=project_id,
         action="project_deleted",
-        payload={"name": project.name},
+        payload={"name": project_name},
     )
+
+    db.delete(project)
     db.commit()
+
+    # Clean up storage binaries
+    storage = get_storage_backend()
+    for key in keys_to_delete:
+        try:
+            storage.delete(key)
+        except Exception:
+            pass
+
     return None
 
 
@@ -316,3 +341,63 @@ def get_task_stats(
         in_review=counts.get(TaskStatus.in_review.value, 0),
         done=counts.get(TaskStatus.done.value, 0),
     )
+
+
+@router.get("/{project_id}/dashboard")
+def get_project_dashboard(
+    project_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project not found")
+
+    tasks = (
+        db.query(Task, Image)
+        .join(Image, Image.id == Task.image_id)
+        .filter(Task.project_id == project_id)
+        .order_by(Task.updated_at.desc())
+        .limit(8)
+        .all()
+    )
+
+    stats_rows = (
+        db.query(Task.status, func.count(Task.id))
+        .filter(Task.project_id == project_id)
+        .group_by(Task.status)
+        .all()
+    )
+    counts = {task_status.value: int(count) for task_status, count in stats_rows}
+    stats = {
+        "total": sum(counts.values()),
+        "open": counts.get(TaskStatus.open.value, 0),
+        "in_progress": counts.get(TaskStatus.in_progress.value, 0),
+        "in_review": counts.get(TaskStatus.in_review.value, 0),
+        "done": counts.get(TaskStatus.done.value, 0),
+    }
+
+    exports = query_project_exports(db, project_id, limit=8)
+
+    return {
+        "project": {
+            "id": str(project.id),
+            "name": project.name,
+            "description": project.description,
+            "created_at": project.created_at.isoformat() if project.created_at else None,
+        },
+        "tasks": [
+            {
+                "id": str(t.id),
+                "project_id": str(t.project_id),
+                "image_id": str(t.image_id),
+                "status": t.status.value,
+            }
+            for t, _ in tasks
+        ] if tasks and isinstance(tasks[0], tuple) else [],
+        "stats": stats,
+        "exports": exports,
+        "activities": [],
+        "next_action": None,
+    }
