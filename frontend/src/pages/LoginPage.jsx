@@ -114,7 +114,7 @@ export function LoginPage({ mode = "login" }) {
         <main className="login-shell min-h-screen font-sans text-ink selection:bg-primary-light">
             <div className="grid min-h-screen min-w-0 grid-cols-1 lg:grid-cols-2">
                 <section className="flex min-w-0 items-center justify-center px-5 py-10 sm:px-10 lg:px-14">
-                    <div className="login-form-card min-w-0 w-full max-w-full rounded-xl border border-line bg-surface p-7 sm:max-w-md sm:p-10">
+                    <div className="login-form-card min-w-0 w-full max-w-full rounded-2xl border border-line/80 bg-surface/90 p-7 shadow-xl backdrop-blur-xl sm:max-w-md sm:p-10">
                         <div className="flex items-center gap-3">
                             <BrandMark />
                             <div>
@@ -126,7 +126,7 @@ export function LoginPage({ mode = "login" }) {
                                 </span>
                             </div>
                         </div>
-                        <h1 className="mt-8 font-display text-2xl font-bold leading-tight tracking-[-0.045em] sm:text-3xl">
+                        <h1 className="mt-8 font-display text-2xl font-bold leading-tight tracking-[-0.045em] text-ink sm:text-3xl">
                             {isRegister
                                 ? "Create your PixelQueue account"
                                 : "Sign in to PixelQueue"}
@@ -299,17 +299,17 @@ export function LoginPage({ mode = "login" }) {
                 </section>
                 <section className="login-brief hidden min-w-0 flex-col justify-between p-10 lg:flex xl:p-14">
                     <div className="login-brief-copy">
-                        <div className="flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#F7D8C8]">
+                        <div className="flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#A78BFA]">
                             <span>PixelQueue / 01</span>
                             <span>Annotation desk</span>
                         </div>
-                        <p className="mt-20 font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-[#F7D8C8]">
+                        <p className="mt-20 font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-[#C7D2FE]">
                             Built for close inspection
                         </p>
                         <h2 className="login-brief-title mt-5 max-w-xl font-display text-4xl font-semibold leading-[1.08] tracking-[-0.055em] text-white xl:text-5xl">
                             Turn visual detail into <span>reliable training data.</span>
                         </h2>
-                        <p className="mt-6 max-w-lg text-base leading-7 text-white/65">
+                        <p className="mt-6 max-w-lg text-base leading-7 text-white/70">
                             A focused workspace for drawing, reviewing, and exporting the geometry
                             your vision workflows depend on.
                         </p>
@@ -317,7 +317,7 @@ export function LoginPage({ mode = "login" }) {
                     <div className="login-brief-steps relative z-10 grid grid-cols-3 text-white">
                         {["Draw", "Review", "Export"].map((step, index) => (
                             <div key={step} className="login-brief-step px-4 py-4 first:pl-0">
-                                <span className="block font-mono text-[10px] tracking-[0.12em] text-[#F7D8C8]">
+                                <span className="block font-mono text-[10px] tracking-[0.12em] text-[#A78BFA]">
                                     0{index + 1}
                                 </span>
                                 <span className="mt-2 block text-sm font-medium">{step}</span>
