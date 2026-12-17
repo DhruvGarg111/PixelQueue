@@ -1,6 +1,7 @@
 # Decision: storage adapters behind a storage port
 
-**Status:** proposed (supersedes none; extends [MinIO decision](minio.md)).
+**Status:** accepted (extends [MinIO decision](minio.md)); MinIO remains the
+default compatibility adapter and local storage is enabled for compact mode.
 
 **Context:** Images, model weights, and export archives are stored in MinIO,
 accessed through module-level functions in `app/services/minio_client.py`
@@ -13,8 +14,7 @@ single-node installs to work without MinIO while keeping S3 compatibility.
   read, put stream/file, create download target, delete) as the only storage
   interface used by routes and jobs.
 - Wrap current MinIO behavior in a `MinioStorageBackend` adapter with no
-  contract changes; MinIO stays the only enabled backend while the port is
-  introduced.
+  contract changes.
 - Add a `LocalStorageBackend` (configured root, normalized keys, temporary
   files with atomic replacement, streaming reads, signed same-origin
   application URLs) for compact single-node installs.
