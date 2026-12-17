@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { canSeeAnnotate, canSeeReview, resolveProjectRole, roleRank } from "../utils/projectRole";
+import {
+    canCreateExport,
+    canSeeAnnotate,
+    canSeeReview,
+    resolveProjectRole,
+    roleRank,
+} from "../utils/projectRole";
 
 describe("projectRole hierarchy (mirrors backend ROLE_ORDER)", () => {
     it("ranks annotator below reviewer below admin", () => {
@@ -22,6 +28,13 @@ describe("projectRole hierarchy (mirrors backend ROLE_ORDER)", () => {
         expect(canSeeReview("reviewer")).toBe(true);
         expect(canSeeReview("admin")).toBe(true);
         expect(canSeeReview(null)).toBe(false);
+    });
+
+    it("allows only reviewers and admins to create exports (PQ-35)", () => {
+        expect(canCreateExport("annotator")).toBe(false);
+        expect(canCreateExport("reviewer")).toBe(true);
+        expect(canCreateExport("admin")).toBe(true);
+        expect(canCreateExport(null)).toBe(false);
     });
 
     it("resolves the project role from memberships, with global admin winning", () => {
