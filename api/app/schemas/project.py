@@ -3,6 +3,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
 
+from app.schemas.image import TaskResponse, TaskStatsResponse
+from app.schemas.jobs import ExportJobResponse
+
 
 class ProjectCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
@@ -39,4 +42,28 @@ class MembershipResponse(BaseModel):
     email: EmailStr | None = None
     full_name: str | None = None
     global_role: str | None = None
+
+
+class ProjectActivityResponse(BaseModel):
+    id: UUID
+    entity_type: str
+    action: str
+    payload: dict
+    created_at: datetime
+    actor_name: str | None = None
+
+
+class DashboardNextAction(BaseModel):
+    label: str
+    href: str
+    reason: str
+
+
+class ProjectDashboardResponse(BaseModel):
+    project: ProjectResponse
+    stats: TaskStatsResponse
+    tasks: list[TaskResponse]
+    exports: list[ExportJobResponse]
+    activities: list[ProjectActivityResponse]
+    next_action: DashboardNextAction
 
