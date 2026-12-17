@@ -13,53 +13,71 @@ import { ScrollArea } from "../components/ui/ScrollArea";
 import { Skeleton } from "../components/ui/Skeleton";
 import { cn } from "../lib/utils";
 
-const TaskListItem = React.memo(({ task, isSelected, onSelect }) => (
-    <button
-        type="button"
-        onClick={() => onSelect(task.id)}
-        className={cn(
-            "w-full rounded-lg border p-3 text-left transition-[border-color,background-color,box-shadow]",
-            isSelected
-                ? "border-primary bg-primary-subtle shadow-sm"
-                : "border-line bg-surface hover:border-line-hover hover:bg-muted"
-        )}
-    >
-        <div className="flex items-center gap-3">
-            <span className="flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-muted">
-                {task.image?.download_url ? (
-                    <img
-                        src={task.image.download_url}
-                        alt=""
-                        className="h-full w-full object-cover"
-                    />
-                ) : (
-                    <span
-                        className="material-symbols-outlined text-[21px] text-quiet"
-                        aria-hidden="true"
-                    >
-                        image
-                    </span>
-                )}
-            </span>
-            <span className="min-w-0 flex-1">
-                <span
-                    className={cn(
-                        "block truncate text-sm font-semibold",
-                        isSelected ? "text-primary" : "text-ink"
+const TaskListItem = React.memo(({ task, isSelected, onSelect, onRefreshImage }) => {
+    const [imgError, setImgError] = useState(false);
+    const [lastUrl, setLastUrl] = useState(task.image?.download_url);
+
+    if (task.image?.download_url !== lastUrl) {
+        setLastUrl(task.image?.download_url);
+        setImgError(false);
+    }
+
+    const handleImgError = () => {
+        if (!imgError && onRefreshImage) {
+            setImgError(true);
+            onRefreshImage(task.id);
+        }
+    };
+
+    return (
+        <button
+            type="button"
+            onClick={() => onSelect(task.id)}
+            className={cn(
+                "group relative w-full rounded-xl border p-3 text-left transition-all duration-150 active:scale-[0.99]",
+                isSelected
+                    ? "border-primary bg-primary-subtle/80 shadow-xs ring-1 ring-primary/25"
+                    : "border-line bg-surface/90 backdrop-blur-xs hover:border-primary/40 hover:bg-muted/60"
+            )}
+        >
+            <div className="flex items-center gap-3">
+                <span className="flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-muted shadow-xs transition-transform duration-150 group-hover:scale-[1.02]">
+                    {task.image?.download_url && !imgError ? (
+                        <img
+                            src={task.image.download_url}
+                            alt=""
+                            className="h-full w-full object-cover"
+                            onError={handleImgError}
+                        />
+                    ) : (
+                        <span
+                            className="material-symbols-outlined text-[21px] text-quiet"
+                            aria-hidden="true"
+                        >
+                            image
+                        </span>
                     )}
-                >
-                    Task #{task.id.slice(0, 8)}
                 </span>
-                <Badge variant="warning" className="mt-1.5">
-                    {task.status.replace("_", " ")}
-                </Badge>
-                <span className="mt-1 block truncate font-mono text-[9px] text-quiet">
-                    image {task.image_id?.slice(0, 8) || "unknown"}
+                <span className="min-w-0 flex-1">
+                    <span
+                        className={cn(
+                            "block truncate text-sm font-semibold",
+                            isSelected ? "text-primary" : "text-ink"
+                        )}
+                    >
+                        Task #{task.id.slice(0, 8)}
+                    </span>
+                    <Badge variant="warning" className="mt-1.5">
+                        {task.status.replace("_", " ")}
+                    </Badge>
+                    <span className="mt-1 block truncate font-mono text-[9px] text-quiet">
+                        image {task.image_id?.slice(0, 8) || "unknown"}
+                    </span>
                 </span>
-            </span>
-        </div>
-    </button>
-));
+            </div>
+        </button>
+    );
+});
 TaskListItem.displayName = "TaskListItem";
 
 function ReviewSkeleton() {
@@ -89,8 +107,10 @@ export function ReviewPage() {
         rejectedCount,
         pendingCount,
         review,
+        reviewCurrentTask,
         approveAll,
         rejectAll,
+        refreshTaskImage,
     } = useReviewQueue(projectId);
     const [selectedAnnotationId, setSelectedAnnotationId] = useState(null);
     const [comment, setComment] = useState("");
@@ -117,16 +137,18 @@ export function ReviewPage() {
         0;
 
     async function handleReview(action) {
-        const ok = await review(selectedAnnotationId, action, comment.trim() || null);
-        if (ok !== false) setComment("");
+        const result = await review(selectedAnnotationId, action, comment.trim() || null);
+        if (result?.committed) {
+            setComment("");
+        }
     }
 
     async function handleBulkConfirm() {
         if (!bulkAction) return;
-        const ok = await (bulkAction === "approve"
+        const result = await (bulkAction === "approve"
             ? approveAll(comment.trim() || null)
             : rejectAll(comment.trim() || null));
-        if (ok !== false) {
+        if (result?.committed) {
             setComment("");
             setBulkAction(null);
         }
@@ -161,21 +183,30 @@ export function ReviewPage() {
                     </span>
                     <span className="font-medium text-ink">Review queue</span>
                 </nav>
-                <PageHeader
-                    title="Review Queue"
-                    description="Approve or reject annotations before they become part of a dataset export."
-                    actions={
-                        <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant="warning">{pendingCount} pending</Badge>
-                            <Badge variant="success">{approvedCount} approved</Badge>
-                            <Badge variant="destructive">{rejectedCount} rejected</Badge>
-                        </div>
-                    }
-                />
+                <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-gradient-to-br from-primary-subtle/70 via-surface to-accent-subtle/40 p-6 shadow-xs backdrop-blur-md sm:p-8">
+                    <PageHeader
+                        eyebrow="Quality Assurance"
+                        title="Review Queue"
+                        description="Approve or reject annotations before they become part of a dataset export."
+                        actions={
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Badge variant="warning" className="rounded-full font-mono">
+                                    {pendingCount} pending
+                                </Badge>
+                                <Badge variant="success" className="rounded-full font-mono">
+                                    {approvedCount} approved
+                                </Badge>
+                                <Badge variant="destructive" className="rounded-full font-mono">
+                                    {rejectedCount} rejected
+                                </Badge>
+                            </div>
+                        }
+                    />
+                </div>
                 {status && status !== "Ready" && (
                     <div
                         role="status"
-                        className="rounded-lg border border-primary-light bg-primary-subtle px-4 py-3 text-sm text-secondary"
+                        className="rounded-xl border border-primary/20 bg-primary-subtle px-4 py-3 text-sm text-secondary shadow-xs backdrop-blur-xs"
                     >
                         {status}
                     </div>
@@ -197,6 +228,7 @@ export function ReviewPage() {
                                         task={task}
                                         isSelected={selectedTaskId === task.id}
                                         onSelect={setSelectedTaskId}
+                                        onRefreshImage={refreshTaskImage}
                                     />
                                 ))}
                                 {tasks.length === 0 && (
@@ -259,11 +291,42 @@ export function ReviewPage() {
                                         ))}
                                     </div>
                                 ) : (
-                                    <EmptyState
-                                        icon="image"
-                                        title="No annotations"
-                                        description="This image has no annotations to review."
-                                    />
+                                    <div className="space-y-4">
+                                        <EmptyState
+                                            icon="image"
+                                            title="No annotations"
+                                            description="This image has no annotations. You can approve or reject the task directly."
+                                        />
+                                        <div className="flex justify-center gap-2">
+                                            <Button
+                                                variant="outline"
+                                                disabled={bulkProcessing}
+                                                onClick={async () => {
+                                                    const res = await reviewCurrentTask(
+                                                        "reject",
+                                                        comment.trim() || null
+                                                    );
+                                                    if (res?.committed) setComment("");
+                                                }}
+                                                className="border-danger text-danger hover:bg-danger-light"
+                                            >
+                                                Reject task
+                                            </Button>
+                                            <Button
+                                                disabled={bulkProcessing}
+                                                onClick={async () => {
+                                                    const res = await reviewCurrentTask(
+                                                        "approve",
+                                                        comment.trim() || null
+                                                    );
+                                                    if (res?.committed) setComment("");
+                                                }}
+                                                className="border-success bg-success hover:bg-emerald-600"
+                                            >
+                                                Approve task
+                                            </Button>
+                                        </div>
+                                    </div>
                                 )}
                             </>
                         )}
