@@ -7,6 +7,8 @@ import { Card } from "../components/ui/Card";
 import { Skeleton } from "../components/ui/Skeleton";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
+import { useAuthStore } from "../store/authStore";
+import { canCreateExport, resolveProjectRole } from "../utils/projectRole";
 
 const FORMATS = [
     {
@@ -14,7 +16,7 @@ const FORMATS = [
         name: "COCO JSON",
         description: "Bounding boxes and polygon segmentations for computer vision workflows.",
         icon: "data_object",
-        tone: "bg-blue-50 text-blue-600",
+        tone: "bg-primary-subtle text-primary",
     },
     {
         format: "yolo",
@@ -40,6 +42,9 @@ function ExportSkeleton() {
 
 export function ExportsPage() {
     const { projectId = "" } = useParams();
+    const me = useAuthStore((state) => state.me);
+    const role = resolveProjectRole(me, projectId);
+    const canExport = canCreateExport(role);
     const { jobs, status, busy, loading, completedCount, failedCount, activeCount, load, trigger } =
         useExportsList(projectId);
     if (loading && jobs.length === 0) return <ExportSkeleton />;
@@ -47,25 +52,43 @@ export function ExportsPage() {
     return (
         <div className="h-full overflow-y-auto">
             <div className="mx-auto w-full max-w-[1000px] space-y-7 px-5 py-8 sm:px-6 lg:px-8 lg:py-10">
-                <PageHeader
-                    title="Exports"
-                    description="Package approved annotations from the current image revisions into a training dataset."
-                    actions={
-                        <Button variant="outline" onClick={load} loading={busy} size="sm">
-                            <span
-                                className="material-symbols-outlined text-[18px]"
-                                aria-hidden="true"
+                <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-gradient-to-br from-primary-subtle/70 via-surface to-accent-subtle/40 p-6 shadow-xs backdrop-blur-md sm:p-8">
+                    <PageHeader
+                        eyebrow="Dataset Packaging"
+                        title="Exports"
+                        description="Package approved annotations from the current image revisions into a training dataset."
+                        actions={
+                            <Button
+                                variant="outline"
+                                onClick={load}
+                                loading={busy}
+                                size="sm"
+                                className="rounded-full"
                             >
-                                refresh
-                            </span>
-                            Refresh
-                        </Button>
-                    }
-                />
+                                <span
+                                    className="material-symbols-outlined text-[18px]"
+                                    aria-hidden="true"
+                                >
+                                    refresh
+                                </span>
+                                Refresh
+                            </Button>
+                        }
+                    />
+                </div>
+                {!canExport && (
+                    <div
+                        role="status"
+                        className="rounded-xl border border-line bg-muted/80 px-4 py-3 text-sm text-secondary shadow-xs backdrop-blur-xs"
+                    >
+                        You have annotator access. You can view and download completed exports, but
+                        creating new exports requires a reviewer or admin role.
+                    </div>
+                )}
                 {status && (
                     <div
                         role="status"
-                        className="rounded-lg border border-primary-light bg-primary-subtle px-4 py-3 text-sm text-secondary"
+                        className="rounded-xl border border-primary/20 bg-primary-subtle px-4 py-3 text-sm text-secondary shadow-xs backdrop-blur-xs"
                     >
                         {status}
                     </div>
@@ -74,7 +97,7 @@ export function ExportsPage() {
                     {FORMATS.map(({ format, name, description, icon, tone }) => (
                         <Card
                             key={format}
-                            className="group flex flex-col justify-between p-5 transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-line-hover hover:shadow-md"
+                            className="group flex flex-col justify-between rounded-2xl p-5 transition-all duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg"
                         >
                             <div>
                                 <div className="flex items-center justify-between gap-3">
@@ -88,7 +111,12 @@ export function ExportsPage() {
                                             {icon}
                                         </span>
                                     </span>
-                                    <Badge variant="outline">{format}</Badge>
+                                    <Badge
+                                        variant="outline"
+                                        className="rounded-full font-mono uppercase text-[10px]"
+                                    >
+                                        {format}
+                                    </Badge>
                                 </div>
                                 <h2 className="mt-5 font-display text-lg font-semibold text-ink">
                                     {name}
@@ -98,12 +126,17 @@ export function ExportsPage() {
                                 </p>
                             </div>
                             <Button
-                                disabled={busy}
+                                disabled={busy || !canExport}
                                 onClick={() => trigger(format)}
                                 variant="outline"
                                 className="mt-6 w-full justify-between"
+                                title={
+                                    !canExport
+                                        ? "Export creation requires reviewer or admin role"
+                                        : undefined
+                                }
                             >
-                                Create Export
+                                {canExport ? "Create Export" : "Reviewer Role Required"}
                                 <span
                                     className="material-symbols-outlined text-[18px]"
                                     aria-hidden="true"
