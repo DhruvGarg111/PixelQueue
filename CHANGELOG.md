@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+*   **GitHub Actions CI Workflow**: Added `.github/workflows/ci.yml` with backend (Python 3.12, Ruff, pytest) and frontend (Node 20, Prettier, ESLint, Vitest, Vite build) jobs running on push and pull request.
+*   **SSE Real-Time Sidebar Updates**: `useProjectImageTasks` now subscribes to project SSE events (`image_committed`, `resync_required`, `annotations_saved`) for live thumbnail refresh without page reload.
+*   **Draft Conflict Surfacing**: `useAnnotationTask` now surfaces stale local drafts with `isConflict` and `serverRevision` metadata instead of silently discarding them, enabling the UI to offer merge/discard options.
+
+### Fixed
+*   **Test Boundary Mismatch**: Corrected `job_lease_seconds` test assertions from `ge=5` to `ge=30` to match the `Settings` model constraint.
+*   **SSE Session Factory Injection**: `_fetch_event_page` and `_get_max_event_id` now accept an injectable session factory parameter, enabling test isolation via FastAPI `dependency_overrides`.
+*   **SSE `resync_required` Stream Termination**: The SSE generator now terminates immediately after emitting `resync_required` instead of advancing the cursor and continuing to stream.
+*   **Celery Transient Retry Resilience**: Wrapped database operations in `auto_label.py` and `export.py` transient error handlers with try-except so `TransientJobError` is always raised even when the database is unreachable.
+*   **Keyboard Shortcut Case Sensitivity**: `Ctrl+Shift+Z` redo shortcut now works by normalizing key comparison with `toLowerCase()` and properly defining the `shiftMatch` variable.
+*   **CSRF Cookie Parsing**: `getCookie` in `client.js` now uses `parts.length >= 2` instead of `=== 2` to handle environments with multiple cookies sharing a name prefix.
+*   **Autosave Unmount Draft Cleanup**: `clearLocalDraft()` now executes before the `mountedRef.current` guard in `performSave`, preventing orphaned dirty drafts after successful unmount saves.
+*   **Vite Empty Chunk Warning**: Converted `manualChunks` in `vite.config.js` from object-based to function-based approach, eliminating the `Generated an empty chunk: "react"` build warning.
+
+### Security
+*   **Production Seed Credential Hardening**: The demo seeder now requires explicit `SEED_ADMIN_PASSWORD`, `SEED_REVIEWER_PASSWORD`, and `SEED_ANNOTATOR_PASSWORD` environment variables in production mode. Auto-generated plaintext credential printing to stdout is disabled.
+*   **Upload Content-Length Pre-Check**: `upload_local_object` now validates the `Content-Length` header before streaming to disk, rejecting oversized uploads early with HTTP 413.
+
+### Changed
+*   **ORM Index Declarations**: Added `__table_args__` with `Index` definitions to `JobQueue`, `ProjectEvent`, and `UploadIntent` models to match Alembic migrations 0006/0007/0008 and prevent `alembic revision --autogenerate` from generating spurious `DROP INDEX` statements.
+
+---
+
 ## [1.3.0] - 2026-07-03
 
 ### Added
