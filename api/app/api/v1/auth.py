@@ -288,7 +288,7 @@ async def google_callback(
         cookie_state = request.cookies.get("oauth_state")
 
         # 🔐 STATE VALIDATION
-        if not state or not cookie_state or state != cookie_state:
+        if not state or not cookie_state or not secrets.compare_digest(state, cookie_state):
             return oauth_error_redirect("invalid_state")
 
         if not code:
