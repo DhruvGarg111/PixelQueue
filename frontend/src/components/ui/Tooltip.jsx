@@ -9,11 +9,11 @@ export function Tooltip({ label, children, side = "right" }) {
                     <TooltipPrimitive.Content
                         side={side}
                         sideOffset={8}
-                        className="z-[90] max-w-56 rounded-md bg-stone-900 px-2.5 py-1.5 font-mono text-[10px] font-medium text-white shadow-lg"
+                        className="z-[90] max-w-56 rounded-md bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] font-medium text-white shadow-lg"
                         collisionPadding={8}
                     >
                         {label}
-                        <TooltipPrimitive.Arrow className="fill-stone-900" />
+                        <TooltipPrimitive.Arrow className="fill-slate-900" />
                     </TooltipPrimitive.Content>
                 </TooltipPrimitive.Portal>
             </TooltipPrimitive.Root>
