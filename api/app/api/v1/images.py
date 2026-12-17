@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_project_role
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models import Image, ProjectRole, Task, TaskStatus, User
+from app.models import Image, ProjectRole, Task, TaskStatus, UploadIntent, User
 from app.schemas.image import (
     CommitUploadRequest,
     ImageResponse,
@@ -20,9 +21,19 @@ from app.schemas.image import (
     TaskResponse,
 )
 from app.services.audit import write_audit_log
-from app.services.events import publish_project_event
-from app.services.image_validation import ImageValidationError, decode_image_metadata
-from app.storage import StorageObjectNotFoundError, StorageTransientError, get_storage_backend
+from app.services.events import record_project_event
+from app.services.image_validation import (
+    FORMAT_TO_MIME,
+    ImageValidationError,
+    decode_image_metadata,
+    get_allowed_formats_from_config,
+)
+from app.storage import (
+    StorageObjectNotFoundError,
+    StorageObjectTooLargeError,
+    StorageTransientError,
+    get_storage_backend,
+)
 from app.storage.port import read_bytes
 
 
@@ -80,11 +91,29 @@ def presign_upload(
     # The object key is a server-side UUID; the user-supplied filename is
     # never part of a trusted storage path.
     object_key = f"projects/{project_id}/images/{uuid4()}"
+    now = datetime.now(timezone.utc)
+    intent = UploadIntent(
+        project_id=project_id,
+        user_id=current_user.id,
+        object_key=object_key,
+        content_type=content_type,
+        max_bytes=settings.max_image_bytes,
+        expires_at=now + timedelta(seconds=settings.minio_presign_expiry_seconds),
+    )
+    # Generate the storage target before recording the intent.  If the
+    # backend is unavailable, no dangling database intent is left behind.
     target = get_storage_backend().create_upload_target(
         object_key=object_key,
         content_type=content_type,
         expires_in=settings.minio_presign_expiry_seconds,
     )
+    try:
+        db.add(intent)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
     return PresignUploadResponse(
         object_key=object_key,
         upload_url=target.url,
@@ -105,11 +134,30 @@ def commit_upload(
     if not payload.object_key.startswith(f"projects/{project_id}/images/"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid project object key")
 
+    # Serialize validation and image creation with expiry cleanup. Query the
+    # image after acquiring the intent: another commit may have won the wait.
+    intent = (
+        db.query(UploadIntent)
+        .filter(UploadIntent.object_key == payload.object_key)
+        .with_for_update()
+        .first()
+    )
     # Idempotent commits: an already-committed object returns the existing
     # image (and its task) instead of creating a second one.
     existing = db.query(Image).filter(Image.object_key == payload.object_key).one_or_none()
     if existing:
         return _image_response(existing)
+
+    now = datetime.now(timezone.utc)
+    if intent:
+        if intent.project_id != project_id or intent.user_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="unauthorized upload intent")
+        if intent.expires_at < now:
+            try:
+                get_storage_backend().delete(payload.object_key)
+            except Exception:
+                pass
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="upload intent expired")
 
     try:
         obj_stat = get_storage_backend().stat(payload.object_key)
@@ -118,23 +166,49 @@ def commit_upload(
     except StorageTransientError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="storage temporarily unavailable") from exc
 
-    if int(obj_stat.size) > int(settings.max_image_bytes):
+    # PQ-16: Validate against the intent's recorded contract when available,
+    # falling back to the global limit for legacy uploads without intents.
+    max_allowed = int(intent.max_bytes) if intent else int(settings.max_image_bytes)
+    if int(obj_stat.size) > max_allowed:
+        try:
+            get_storage_backend().delete(payload.object_key)
+        except Exception:
+            pass
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="image exceeds max upload size")
 
     try:
-        object_bytes = read_bytes(get_storage_backend(), payload.object_key)
+        object_bytes = read_bytes(
+            get_storage_backend(),
+            payload.object_key,
+            max_bytes=max_allowed,
+        )
     except StorageObjectNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="object not found in storage") from exc
     except StorageTransientError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="storage temporarily unavailable") from exc
+    except StorageObjectTooLargeError as exc:
+        try:
+            get_storage_backend().delete(payload.object_key)
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="image exceeds max upload size",
+        ) from exc
 
-    # Content is validated from bytes, not from client or object metadata.
+    # Content is validated from bytes against configured upload policy (PQ-14)
+    allowed_formats = get_allowed_formats_from_config(settings.allowed_image_content_types)
     try:
-        metadata = decode_image_metadata(object_bytes)
+        metadata = decode_image_metadata(object_bytes, allowed_formats=allowed_formats)
     except ImageValidationError as exc:
+        try:
+            get_storage_backend().delete(payload.object_key)
+        except Exception:
+            pass
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
     checksum = hashlib.sha256(object_bytes).hexdigest()
+    mime_type = FORMAT_TO_MIME.get(metadata.get("format"), "image/jpeg")
 
     image_id = uuid4()
     image = Image(
@@ -142,12 +216,16 @@ def commit_upload(
         project_id=project_id,
         object_key=payload.object_key,
         original_filename=_safe_display_name(payload.original_filename),
+        mime_type=mime_type,
         width=metadata["width"],
         height=metadata["height"],
         checksum=checksum,
         uploaded_by=current_user.id,
     )
     db.add(image)
+
+    if intent:
+        db.delete(intent)
 
     task_id = uuid4()
     task = Task(
@@ -169,6 +247,12 @@ def commit_upload(
         payload={"object_key": payload.object_key, "task_id": str(task_id),
                  "width": metadata["width"], "height": metadata["height"]},
     )
+    record_project_event(
+        db,
+        project_id,
+        "image_committed",
+        {"image_id": str(image_id), "task_id": str(task_id)},
+    )
 
     try:
         db.commit()
@@ -180,7 +264,6 @@ def commit_upload(
             return _image_response(concurrent)
         raise
     db.refresh(image)
-    publish_project_event(project_id, "image_committed", {"image_id": str(image.id), "task_id": str(task.id)})
 
     return _image_response(image)
 
@@ -198,7 +281,10 @@ def next_task(
         db.query(Task)
         .filter(
             Task.project_id == project_id,
-            Task.status.in_([TaskStatus.open, TaskStatus.in_progress, TaskStatus.in_review]),
+            # Review-pending work belongs to reviewers, not the annotator
+            # acquisition queue. Returning it here lets an annotator mutate a
+            # bundle while a reviewer is approving it.
+            Task.status.in_([TaskStatus.open, TaskStatus.in_progress]),
             or_(Task.assigned_to.is_(None), Task.assigned_to == current_user.id),
         )
     )
