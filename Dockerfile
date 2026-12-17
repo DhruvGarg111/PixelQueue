@@ -1,13 +1,11 @@
-# syntax=docker/dockerfile:1
 # One root build definition with reusable stages (plan §6.1):
 #   frontend-build -> node deps + Vite build
 #   python-base   -> shared PixelQueue package, non-ML runtime
 #   web           -> frontend assets + API dependencies
 #   worker        -> worker dependencies + CPU-only ML wheels
 #
-# The `compact` target (web assets + worker deps + embedded runner) is
-# added with the database job runner work package; it needs
-# `python -m app.jobs.runner`, which does not exist yet.
+# The `compact` target bundles the web assets and ML dependencies so a
+# single-node deployment can run FastAPI and the PostgreSQL queue runner.
 #
 # Keeping Torch/Ultralytics out of `web` preserves API image size and
 # startup; `worker` adds them on top of the same base.
@@ -15,8 +13,10 @@
 ARG PYTHON_IMAGE=python:3.12-slim
 
 # ---------------------------------------------------------------- frontend
-FROM node:20-alpine AS frontend-build
+FROM node:20-slim AS frontend-build
 WORKDIR /app
+
+ENV NODE_OPTIONS="--max-old-space-size=1536"
 
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -63,6 +63,13 @@ ENV STATIC_DIR=/workspace/frontend-dist
 EXPOSE 8000
 CMD ["sh", "-c", "alembic -c api/alembic.ini upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
 
+# ----------------------------------------------------------------- frontend
+FROM nginx:1.27-alpine AS frontend
+COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=frontend-build /app/dist /usr/share/nginx/html
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
+
 # ------------------------------------------------------------------ worker
 FROM python-base AS worker
 ARG PYTORCH_CPU_INDEX_URL=https://download.pytorch.org/whl/cpu
@@ -78,6 +85,27 @@ RUN python -m pip install --no-cache-dir \
 USER pixelqueue
 
 ENV YOLO_CONFIG_DIR=/home/pixelqueue/.config/Ultralytics
-RUN install -d -o pixelqueue -g pixelqueue "${YOLO_CONFIG_DIR}"
+RUN install -d -o pixelqueue -g pixelqueue "${YOLO_CONFIG_DIR}" \
+    && python -c "from ultralytics import YOLO; YOLO('yolov8n-seg.pt')"
 
-CMD ["celery", "-A", "worker.worker_tasks:celery", "worker", "--loglevel=INFO", "--concurrency=1", "--pool=solo"]
+# Embed Celery Beat so the standard topology runs the same bounded retention
+# and upload-intent cleanup jobs as compact mode without a second scheduler
+# container. A worker restart restarts both consumers together.
+CMD ["celery", "-A", "worker.worker_tasks:celery", "worker", "--loglevel=INFO", "--concurrency=1", "--pool=solo", "--beat"]
+
+# ------------------------------------------------------------------ compact
+FROM worker AS compact
+USER root
+COPY --from=frontend-build --chown=pixelqueue:pixelqueue /app/dist/ /workspace/frontend-dist/
+RUN install -d -o pixelqueue -g pixelqueue /workspace/data/objects
+USER pixelqueue
+ENV STATIC_DIR=/workspace/frontend-dist \
+    STORAGE_BACKEND=local \
+    JOB_BACKEND=database \
+    EVENT_BACKEND=database \
+    LOCAL_STORAGE_ROOT=/workspace/data/objects
+
+EXPOSE 8000
+# Compose supplies the database URL and local signing secret. The supervisor
+# launches migrations, manages both processes, and handles graceful signal propagation.
+CMD ["python", "-m", "app.supervisor"]
