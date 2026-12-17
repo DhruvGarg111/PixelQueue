@@ -19,7 +19,7 @@ export const ProjectCard = React.memo(function ProjectCard({ project, me, onDele
     const [teamOpen, setTeamOpen] = useState(false);
 
     return (
-        <article className="project-card group relative flex min-h-[268px] flex-col overflow-hidden rounded-lg border border-line bg-surface transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-0.5 hover:border-line-hover hover:shadow-md">
+        <article className="project-card group relative flex min-h-[268px] flex-col overflow-hidden rounded-2xl border border-line bg-surface/90 backdrop-blur-md transition-all duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg">
             <div className="flex flex-1 flex-col p-5">
                 <div className="project-card-meta" aria-hidden="true">
                     <span>Project</span>
@@ -147,11 +147,11 @@ export const ProjectCard = React.memo(function ProjectCard({ project, me, onDele
                 <div className="fixed inset-0 z-50 flex justify-end">
                     <button
                         type="button"
-                        className="absolute inset-0 cursor-default bg-stone-900/35 backdrop-blur-[2px]"
+                        className="absolute inset-0 cursor-default bg-slate-900/40 backdrop-blur-sm"
                         onClick={() => setTeamOpen(false)}
                         aria-label="Close team panel"
                     />
-                    <aside className="relative h-full w-full max-w-md overflow-y-auto border-l border-line bg-surface shadow-lg">
+                    <aside className="relative h-full w-full max-w-md overflow-y-auto border-l border-line bg-surface/95 shadow-2xl backdrop-blur-md">
                         <div className="flex items-center justify-between border-b border-line px-5 py-4">
                             <div>
                                 <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">
