@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { useAuthStore } from "../store/authStore";
 import { useProjectDashboard } from "../hooks/useProjectDashboard";
 import { resolveProjectRole } from "../utils/projectRole";
@@ -40,43 +40,10 @@ function DashboardSkeleton() {
 export function DashboardPage() {
     const { projectId = "" } = useParams();
     const me = useAuthStore((state) => state.me);
-    const { project, stats, tasks, exports, images, activities, loading, status, refresh } =
+    const { project, stats, images, activities, nextAction, loading, status, refresh } =
         useProjectDashboard(projectId);
     const [teamOpen, setTeamOpen] = useState(false);
     const role = resolveProjectRole(me, projectId);
-
-    const displayActivities = useMemo(() => {
-        if (activities.length) return activities;
-        const seeded = [];
-        const latestDone = tasks.find((task) => task.status === "done");
-        const latestReview = tasks.find((task) => task.status === "in_review");
-        const latestExport = exports[0];
-        if (latestDone)
-            seeded.push({
-                id: "done",
-                title: "Annotation completed",
-                description: "A task is ready for the next dataset export",
-                icon: "check_circle",
-                at: latestDone.updated_at,
-            });
-        if (latestReview)
-            seeded.push({
-                id: "review",
-                title: "Review queue updated",
-                description: "An image is waiting for review",
-                icon: "schedule",
-                at: latestReview.updated_at,
-            });
-        if (latestExport)
-            seeded.push({
-                id: "export",
-                title: "Export activity",
-                description: `${latestExport.format.toUpperCase()} export is ${latestExport.status}`,
-                icon: "download",
-                at: latestExport.created_at,
-            });
-        return seeded;
-    }, [activities, exports, tasks]);
 
     if (loading && !project) return <DashboardSkeleton />;
     if (!loading && !project && status)
@@ -105,49 +72,87 @@ export function DashboardPage() {
     return (
         <div className="h-full overflow-y-auto">
             <div className="mx-auto w-full max-w-[1200px] space-y-6 px-5 py-8 sm:px-6 lg:px-8 lg:py-10">
-                <PageHeader
-                    title={projectName}
-                    description={
-                        project?.description ||
-                        "Monitor annotation progress, review throughput, and dataset exports."
-                    }
-                    actions={
-                        <>
-                            <Badge variant="outline" className="capitalize">
-                                {role || "member"}
-                            </Badge>
-                            <Button variant="outline" onClick={() => setTeamOpen(true)}>
-                                <span
-                                    className="material-symbols-outlined text-[18px]"
-                                    aria-hidden="true"
+                <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-gradient-to-br from-primary-subtle/70 via-surface to-accent-subtle/40 p-6 shadow-xs backdrop-blur-md sm:p-8">
+                    <PageHeader
+                        eyebrow="Project Operations"
+                        title={projectName}
+                        description={
+                            project?.description ||
+                            "Monitor annotation progress, review throughput, and dataset exports."
+                        }
+                        actions={
+                            <>
+                                <Badge
+                                    variant="outline"
+                                    className="rounded-full bg-surface/90 px-3 py-1 font-mono capitalize backdrop-blur-xs"
                                 >
-                                    group
-                                </span>
-                                Team
-                            </Button>
-                            <Button
-                                onClick={refresh}
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Refresh dashboard"
-                            >
-                                <span
-                                    className="material-symbols-outlined text-[19px]"
-                                    aria-hidden="true"
+                                    {role || "member"}
+                                </Badge>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setTeamOpen(true)}
+                                    className="rounded-full"
                                 >
-                                    refresh
-                                </span>
-                            </Button>
-                        </>
-                    }
-                />
+                                    <span
+                                        className="material-symbols-outlined text-[18px]"
+                                        aria-hidden="true"
+                                    >
+                                        group
+                                    </span>
+                                    Team
+                                </Button>
+                                <Button
+                                    onClick={refresh}
+                                    variant="ghost"
+                                    size="icon"
+                                    className="rounded-full"
+                                    aria-label="Refresh dashboard"
+                                >
+                                    <span
+                                        className="material-symbols-outlined text-[19px]"
+                                        aria-hidden="true"
+                                    >
+                                        refresh
+                                    </span>
+                                </Button>
+                            </>
+                        }
+                    />
+                </div>
                 {status && (
                     <div
                         role="status"
-                        className="rounded-lg border border-warning-light bg-warning-light px-4 py-3 text-sm text-warning"
+                        className="rounded-xl border border-warning/20 bg-warning-light px-4 py-3 text-sm text-warning shadow-xs backdrop-blur-xs"
                     >
                         {status}
                     </div>
+                )}
+                {nextAction && (
+                    <Card className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-primary/25 bg-gradient-to-r from-primary-subtle/90 via-surface to-accent-subtle/40 p-5 shadow-xs transition-all hover:border-primary/45 hover:shadow-md">
+                        <div>
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-primary">
+                                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                                Recommended next action
+                            </span>
+                            <p className="mt-1 text-base font-semibold text-ink">
+                                {nextAction.reason}
+                            </p>
+                        </div>
+                        <Button
+                            asChild
+                            className="group rounded-full shadow-xs shadow-primary/20 active:scale-[0.98]"
+                        >
+                            <Link to={nextAction.href} className="inline-flex items-center gap-1.5">
+                                {nextAction.label}
+                                <span
+                                    className="material-symbols-outlined text-[17px] transition-transform duration-150 group-hover:translate-x-0.5"
+                                    aria-hidden="true"
+                                >
+                                    arrow_forward
+                                </span>
+                            </Link>
+                        </Button>
+                    </Card>
                 )}
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <StatCard
@@ -201,7 +206,7 @@ export function DashboardPage() {
                             </div>
                         </div>
                     </Card>
-                    <ActivityFeed activities={displayActivities} />
+                    <ActivityFeed activities={activities} />
                 </div>
                 <ImageGrid items={images} projectId={projectId} />
                 <Dialog open={teamOpen} onClose={() => setTeamOpen(false)} title="Project team">
