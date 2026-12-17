@@ -84,8 +84,8 @@ export function useKeyboardShortcuts({ onZoomIn, onZoomOut, onZoomReset } = {}) 
                     ? e.ctrlKey || e.metaKey
                     : !(e.ctrlKey || e.metaKey);
                 const shiftMatch = shortcut.shift ? e.shiftKey : !e.shiftKey;
-
-                if (e.key === shortcut.key && ctrlMatch && shiftMatch) {
+                const keyMatch = e.key.toLowerCase() === shortcut.key.toLowerCase();
+                if (keyMatch && ctrlMatch && shiftMatch) {
                     e.preventDefault();
                     shortcut.action(useAnnotationStore.getState());
                     return;
