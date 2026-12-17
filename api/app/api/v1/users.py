@@ -1,11 +1,13 @@
-from fastapi import APIRouter, Depends, Query
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_project_role
 from app.core.security import normalize_email
 from app.db.session import get_db
-from app.models import ProjectMembership, User
+from app.models import ProjectMembership, ProjectRole, User
 from app.schemas.auth import MeResponse, MembershipView, UserLookupResponse
 
 
@@ -34,10 +36,19 @@ def me_alias(
 
 @router.get("/users", response_model=list[UserLookupResponse])
 def search_users(
+    project_id: UUID | None = Query(default=None),
     query: str = Query(default="", min_length=0, max_length=255),
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[UserLookupResponse]:
+    if project_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="project_id is required for collaborator lookup",
+        )
+    # User lookup exists solely to manage a project's membership. Do not let
+    # an authenticated annotator enumerate every account in the installation.
+    require_project_role(db, current_user, project_id, min_role=ProjectRole.admin)
     q = query.strip()
     if not q:
         return []
