@@ -1,6 +1,8 @@
-FROM node:20-alpine AS build
+FROM node:20-slim AS build
 
 WORKDIR /app
+
+ENV NODE_OPTIONS="--max-old-space-size=1536"
 
 ARG VITE_API_URL=
 ENV VITE_API_URL=${VITE_API_URL}
