@@ -43,7 +43,7 @@ export function ImageThumbnails({ items, currentImageId, onSelect, loading }) {
                         )}
                         <span
                             className={cn(
-                                "absolute bottom-1 left-1 flex h-4 min-w-4 items-center justify-center rounded bg-stone-900/70 px-1 font-mono text-[9px] text-white",
+                                "absolute bottom-1 left-1 flex h-4 min-w-4 items-center justify-center rounded bg-slate-900/75 px-1 font-mono text-[9px] text-white backdrop-blur-xs",
                                 item.image_id === currentImageId && "bg-primary"
                             )}
                         >
