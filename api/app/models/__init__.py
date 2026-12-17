@@ -11,13 +11,16 @@ from app.models.entities import (  # noqa: F401
     GlobalRole,
     Image,
     JobStatus,
+    JobQueue,
     MLModel,
     Project,
+    ProjectEvent,
     ProjectMembership,
     ProjectRole,
     ReviewAction,
     Task,
     TaskStatus,
+    UploadIntent,
     User,
 )
 
@@ -34,13 +37,15 @@ __all__ = [
     "GlobalRole",
     "Image",
     "JobStatus",
+    "JobQueue",
     "MLModel",
     "Project",
+    "ProjectEvent",
     "ProjectMembership",
     "ProjectRole",
     "ReviewAction",
     "Task",
     "TaskStatus",
+    "UploadIntent",
     "User",
 ]
-
