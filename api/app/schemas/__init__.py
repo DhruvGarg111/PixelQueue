@@ -19,7 +19,7 @@ from app.schemas.image import (  # noqa: F401
     PresignUploadResponse,
     TaskResponse,
 )
-from app.schemas.jobs import AutoLabelCreateResponse, ExportCreateRequest, ExportJobResponse  # noqa: F401
+from app.schemas.jobs import AutoLabelCreateResponse, AutoLabelJobResponse, ExportCreateRequest, ExportJobResponse  # noqa: F401
 from app.schemas.project import (  # noqa: F401
     MembershipResponse,
     MembershipUpsertRequest,
