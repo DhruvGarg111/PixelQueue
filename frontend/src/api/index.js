@@ -25,12 +25,14 @@ export async function getMe() {
     return apiRequest("/api/v1/me");
 }
 
-export async function searchUsers(query) {
+export async function searchUsers(query, projectId) {
     const value = query.trim();
-    if (!value) {
+    if (!value || !projectId) {
         return [];
     }
-    return apiRequest(`/api/v1/users?query=${encodeURIComponent(value)}`);
+    return apiRequest(
+        `/api/v1/users?project_id=${encodeURIComponent(projectId)}&query=${encodeURIComponent(value)}`
+    );
 }
 
 export async function listProjects() {
@@ -61,17 +63,19 @@ export async function upsertProjectMember(projectId, payload) {
     });
 }
 
-export async function presignUpload(projectId, fileName, contentType) {
+export async function presignUpload(projectId, fileName, contentType, options = {}) {
     return apiRequest(`/api/v1/projects/${projectId}/images/presign-upload`, {
         method: "POST",
         body: JSON.stringify({ file_name: fileName, content_type: contentType }),
+        ...options,
     });
 }
 
-export async function commitUpload(projectId, payload) {
+export async function commitUpload(projectId, payload, options = {}) {
     return apiRequest(`/api/v1/projects/${projectId}/images/commit-upload`, {
         method: "POST",
         body: JSON.stringify(payload),
+        ...options,
     });
 }
 
@@ -93,6 +97,10 @@ export async function getTaskStats(projectId) {
     return apiRequest(`/api/v1/projects/${projectId}/task-stats`);
 }
 
+export async function getProjectDashboard(projectId) {
+    return apiRequest(`/api/v1/projects/${projectId}/dashboard`);
+}
+
 export async function getImage(projectId, imageId) {
     return apiRequest(`/api/v1/projects/${projectId}/images/${imageId}`);
 }
@@ -112,6 +120,10 @@ export async function triggerAutoLabel(imageId) {
     return apiRequest(`/api/v1/images/${imageId}/auto-label`, { method: "POST" });
 }
 
+export async function getAutoLabelJob(jobId) {
+    return apiRequest(`/api/v1/auto-label-jobs/${jobId}`);
+}
+
 export async function reviewAnnotation(annotationId, action, comment) {
     return apiRequest(`/api/v1/annotations/${annotationId}/review`, {
         method: "POST",
@@ -123,6 +135,13 @@ export async function bulkReviewAnnotations(items) {
     return apiRequest("/api/v1/annotations/bulk-review", {
         method: "POST",
         body: JSON.stringify({ items }),
+    });
+}
+
+export async function reviewTask(taskId, action, comment) {
+    return apiRequest(`/api/v1/tasks/${taskId}/review`, {
+        method: "POST",
+        body: JSON.stringify({ action, comment }),
     });
 }
 
