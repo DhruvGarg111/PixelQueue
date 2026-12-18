@@ -1,16 +1,14 @@
 import io
-import shutil
-import tempfile
-from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 from scripts.prepare_dataset import main
 
 
-def test_prepare_dataset_cleans_stale_files_and_respects_revision(monkeypatch):
+def test_prepare_dataset_cleans_stale_files_and_respects_revision(monkeypatch, tmp_path):
     """PQ-16: prepare_dataset outputs only current-revision annotations and removes stale files."""
-    tmp_out = Path(tempfile.mkdtemp(prefix="test-dataset-out-"))
+    monkeypatch.setattr("scripts.prepare_dataset.ROOT", tmp_path)
+    tmp_out = tmp_path / "custom-output"
 
     img1_id = uuid4()
     img2_id = uuid4()
@@ -81,12 +79,13 @@ def test_prepare_dataset_cleans_stale_files_and_respects_revision(monkeypatch):
     assert len(found_img2_after) == 0
     assert len(found_lbl2_after) == 0
 
-    shutil.rmtree(tmp_out, ignore_errors=True)
+    assert (tmp_path / "tmp" / "prepared_dataset.json").read_bytes() == (tmp_out / "summary.json").read_bytes()
 
 
-def test_prepare_dataset_keeps_completed_negative_images(monkeypatch):
+def test_prepare_dataset_keeps_completed_negative_images(monkeypatch, tmp_path):
     """Completed no-object tasks remain useful negative training samples."""
-    tmp_out = Path(tempfile.mkdtemp(prefix="test-negative-dataset-out-"))
+    monkeypatch.setattr("scripts.prepare_dataset.ROOT", tmp_path)
+    tmp_out = tmp_path / "custom-output"
     image_id = uuid4()
     mock_db = MagicMock()
     mock_db.execute.return_value.mappings.return_value.all.return_value = [
@@ -113,14 +112,11 @@ def test_prepare_dataset_keeps_completed_negative_images(monkeypatch):
         ["prepare_dataset.py", "--output-dir", str(tmp_out), "--val-ratio", "0.5"],
     )
 
-    try:
-        main()
-        image_files = list((tmp_out / "images").glob("*/*.png"))
-        label_files = list((tmp_out / "labels").glob("*/*.txt"))
-        assert len(image_files) == 1
-        assert len(label_files) == 1
-        assert label_files[0].read_text(encoding="utf-8") == ""
-        summary = (tmp_out / "summary.json").read_text(encoding="utf-8")
-        assert '"approved_annotations": 0' in summary
-    finally:
-        shutil.rmtree(tmp_out, ignore_errors=True)
+    main()
+    image_files = list((tmp_out / "images").glob("*/*.png"))
+    label_files = list((tmp_out / "labels").glob("*/*.txt"))
+    assert len(image_files) == 1
+    assert len(label_files) == 1
+    assert label_files[0].read_text(encoding="utf-8") == ""
+    summary = (tmp_out / "summary.json").read_text(encoding="utf-8")
+    assert '"approved_annotations": 0' in summary
