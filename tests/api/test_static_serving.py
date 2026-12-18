@@ -103,6 +103,19 @@ def test_real_file_at_build_root_is_served(client: TestClient):
     assert response.headers["cache-control"] == "no-cache"
 
 
+def test_root_file_revalidates(client: TestClient):
+    first = client.get("/favicon.svg")
+    cached = client.get("/favicon.svg", headers={"if-none-match": first.headers["etag"]})
+    assert cached.status_code == 304
+    assert cached.headers["cache-control"] == "no-cache"
+
+
+def test_reserved_path_cannot_be_served_from_build(client: TestClient, fixture_build: Path):
+    (fixture_build / "api").mkdir()
+    (fixture_build / "api" / "unused.txt").write_text("not an API route", encoding="utf-8")
+    assert client.get("/api/unused.txt", headers={"accept": "text/html"}).status_code == 404
+
+
 def test_traversal_is_rejected(client: TestClient, fixture_build: Path):
     response = client.get("/..%2f..%2fsecret.txt", headers={"accept": "text/html"})
     # Either a 404 or the SPA shell is acceptable; never a file outside root.
