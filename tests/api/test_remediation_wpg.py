@@ -61,3 +61,15 @@ def test_seed_allows_production_with_explicit_override():
                 mock_db.query.return_value.filter.return_value.one_or_none.return_value = MagicMock()
                 seed_database(allow_production=True)
                 assert mock_db.commit.called
+
+
+def test_development_seed_does_not_print_passwords(monkeypatch, capsys):
+    with patch("app.cli.seed.get_settings") as settings, patch("app.cli.seed.SessionLocal"):
+        settings.return_value.app_env = "development"
+        for role in ("ADMIN", "REVIEWER", "ANNOTATOR"):
+            monkeypatch.setenv(f"SEED_{role}_PASSWORD", f"test-marker-{role}")
+        seed_database()
+
+    output = capsys.readouterr()
+    assert "Seed complete" in output.out
+    assert "test-marker-" not in output.out + output.err
