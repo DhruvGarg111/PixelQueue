@@ -17,7 +17,7 @@ def _trusted_proxy_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Net
         try:
             networks.append(ipaddress.ip_network(value, strict=False))
         except ValueError:
-            logger.warning("Ignoring malformed TRUSTED_PROXY_IPS entry: %s", value)
+            logger.warning("Ignoring malformed TRUSTED_PROXY_IPS entry")
     return tuple(networks)
 
 
