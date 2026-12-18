@@ -8,7 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
+PixelQueue can now run on a single node with PostgreSQL and a local object
+volume. The standard Celery, Redis, and MinIO deployment remains available.
+
+**Upgrading from 1.3:** Back up PostgreSQL and test the Alembic upgrade on a
+restored copy before updating your deployment. The new migrations stop if they
+find duplicate image object keys or multiple tasks for one image. See the
+[deployment guide](docs/deployment.md#migrations-and-backups) for the upgrade steps.
+
 ### Added
+*   **Compact deployment**: The `compact` Compose profile serves the web app and runs PostgreSQL-backed jobs without Redis or MinIO. Set `LOCAL_STORAGE_URL_SECRET` before starting it.
+*   **Annotation and review**: The redesigned workspace keeps revision history, surfaces conflicting drafts, and lets reviewers accept images with no objects as negative training samples.
 *   **GitHub Actions CI Workflow**: Added `.github/workflows/ci.yml` with backend (Python 3.12, Ruff, pytest) and frontend (Node 20, Prettier, ESLint, Vitest, Vite build) jobs running on push and pull request.
 *   **SSE Real-Time Sidebar Updates**: `useProjectImageTasks` now subscribes to project SSE events (`image_committed`, `resync_required`, `annotations_saved`) for live thumbnail refresh without page reload.
 *   **Draft Conflict Surfacing**: `useAnnotationTask` now surfaces stale local drafts with `isConflict` and `serverRevision` metadata instead of silently discarding them, enabling the UI to offer merge/discard options.
@@ -28,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 *   **Upload Content-Length Pre-Check**: `upload_local_object` now validates the `Content-Length` header before streaming to disk, rejecting oversized uploads early with HTTP 413.
 
 ### Changed
+*   **Auto-labeling**: Inference now runs inside the worker instead of a separate ML service. FastAPI can serve the built frontend from the same origin as the API.
 *   **ORM Index Declarations**: Added `__table_args__` with `Index` definitions to `JobQueue`, `ProjectEvent`, and `UploadIntent` models to match Alembic migrations 0006/0007/0008 and prevent `alembic revision --autogenerate` from generating spurious `DROP INDEX` statements.
 
 ---
