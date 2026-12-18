@@ -60,8 +60,7 @@ def seed_database(*, allow_production: bool | None = None) -> None:
             missing_env.append("SEED_ANNOTATOR_PASSWORD")
         if missing_env:
             raise RuntimeError(
-                f"Production seeding requires explicit environment variables: {', '.join(missing_env)}. "
-                "Auto-generated password printing to stdout is disabled in production for security."
+                f"Production seeding requires explicit environment variables: {', '.join(missing_env)}."
             )
     else:
         admin_password = admin_password or "admin123"
@@ -109,13 +108,6 @@ def seed_database(*, allow_production: bool | None = None) -> None:
 
         db.commit()
         print("Seed complete.")
-        if not is_production:
-            print("Users:")
-            print(f" - admin@example.com / {admin_password}")
-            print(f" - reviewer@example.com / {reviewer_password}")
-            print(f" - annotator@example.com / {annotator_password}")
-        else:
-            print("Production users seeded successfully from environment credentials.")
         print(f"Project: {project_name}")
     finally:
         db.close()
