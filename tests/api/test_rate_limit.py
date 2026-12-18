@@ -69,3 +69,12 @@ def test_production_rate_limit_accepts_forwarded_chain_from_trusted_proxy(monkey
         **{"X-Forwarded-For": "198.51.100.4, 10.0.0.9"},
     )
     assert rate_limit.get_remote_address_proxy_aware(request) == "198.51.100.4"
+
+
+def test_malformed_proxy_warning_omits_config_value(monkeypatch, caplog):
+    from app.core import rate_limit
+
+    monkeypatch.setattr(rate_limit.settings, "trusted_proxy_ips", "invalid-test-entry,10.0.0.1")
+    assert len(rate_limit._trusted_proxy_networks()) == 1
+    assert "TRUSTED_PROXY_IPS" in caplog.text
+    assert "invalid-test-entry" not in caplog.text
