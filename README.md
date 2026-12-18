@@ -170,7 +170,7 @@ Demo Annotation Project:
 | Reviewer | reviewer@example.com | reviewer123 |
 | Annotator | annotator@example.com | annotator123 |
 
-Use these credentials only in the local environment.
+Use these credentials only in the local environment. The seeder never prints passwords.
 
 **Production seeding:** When `APP_ENV=production`, the seeder requires explicit
 password environment variables and refuses to auto-generate or print credentials
