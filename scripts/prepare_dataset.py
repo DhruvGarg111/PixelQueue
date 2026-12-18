@@ -209,7 +209,9 @@ def main() -> None:
                 shutil.move(str(temp_dir), str(target_root))
 
             # Backward-compatible summary location
-            (ROOT / "tmp" / "prepared_dataset.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            legacy_summary = ROOT / "tmp" / "prepared_dataset.json"
+            legacy_summary.parent.mkdir(parents=True, exist_ok=True)
+            legacy_summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
             print(f"Prepared YOLO dataset at {target_root}")
         finally:
             if temp_dir.exists():
