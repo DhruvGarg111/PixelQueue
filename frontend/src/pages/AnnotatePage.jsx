@@ -1,151 +1,310 @@
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { logout as logoutRequest } from "../api";
+import { useEffect, useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
 import { useAnnotationStore } from "../store/annotationStore";
-import { useAuthStore } from "../store/authStore";
-import { canSeeReview, resolveProjectRole } from "../utils/projectRole";
 import { useAnnotationTask } from "../hooks/useAnnotationTask";
 import { useImageUpload } from "../hooks/useImageUpload";
+import { useProjectImageTasks } from "../hooks/useProjectImageTasks";
 import { AnnotationSidebar } from "../components/AnnotationSidebar";
 import { CanvasStage } from "../components/CanvasStage";
-import { ToolPalette } from "../components/ToolPalette";
+import { ToolStrip } from "../components/ToolStrip";
+import { BreadcrumbBar } from "../components/BreadcrumbBar";
+import { ActionBar } from "../components/ActionBar";
 import { Button } from "../components/ui/Button";
-import { Badge } from "../components/ui/Badge";
+import { Skeleton } from "../components/ui/Skeleton";
+import { useToast } from "../components/ui/Toaster";
+import { cn } from "../lib/utils";
+
+const AUTO_LABEL_STATES = {
+    queued: { label: "Auto-label queued", tone: "text-warning" },
+    completed: { label: "Auto-label complete", tone: "text-success" },
+    failed: { label: "Auto-label failed", tone: "text-danger" },
+};
 
 export function AnnotatePage() {
-    const navigate = useNavigate();
     const { projectId = "" } = useParams();
-    const clearAuth = useAuthStore((s) => s.clear);
-    const me = useAuthStore((s) => s.me);
-    const annotations = useAnnotationStore((s) => s.annotations);
-    const [loggingOut, setLoggingOut] = useState(false);
-
-    const projectRole = resolveProjectRole(me, projectId);
-    const manualCount = annotations.filter((item) => item.source === "manual").length;
-    const autoCount = annotations.filter((item) => item.source !== "manual").length;
-
+    const annotations = useAnnotationStore((state) => state.annotations);
+    const undo = useAnnotationStore((state) => state.undo);
+    const redo = useAnnotationStore((state) => state.redo);
+    const canUndo = useAnnotationStore((state) => state._past.length > 0);
+    const canRedo = useAnnotationStore((state) => state._future.length > 0);
+    const [inspectorOpen, setInspectorOpen] = useState(true);
+    const { toast } = useToast();
     const {
-        task, revision, status, saving,
-        handleLoadNext, loadNext, onAutoLabel, setStatus,
+        items: imageTasks,
+        loading: imageTasksLoading,
+        refresh: refreshImages,
+    } = useProjectImageTasks(projectId);
+    const {
+        task,
+        revision,
+        status,
+        saveState,
+        saveError,
+        conflictRevision,
+        autoLabelState,
+        draftToRecover,
+        restoreDraft,
+        discardDraft,
+        handleLoadNext,
+        loadNext,
+        loadTask,
+        onAutoLabel,
+        onNoObjects,
+        reloadFromServer,
+        replaceLocal,
     } = useAnnotationTask(projectId);
-
-    const { uploading, onUpload } = useImageUpload(projectId, {
-        onComplete: () => loadNext(),
-        onStatusChange: setStatus,
+    const { uploads, summary, uploading, stateLabels, onUpload } = useImageUpload(projectId, {
+        onComplete: async () => {
+            await loadNext();
+            await refreshImages();
+        },
     });
 
-    async function handleLogout() {
-        setLoggingOut(true);
-        try {
-            await logoutRequest();
-        } catch {
-            // Best effort logout.
-        } finally {
-            clearAuth();
-            navigate("/login", { replace: true });
-            setLoggingOut(false);
-        }
-    }
+    const currentIndex = useMemo(() => {
+        const index = imageTasks.findIndex((item) => item.image_id === task?.image_id);
+        return index >= 0 ? index : 0;
+    }, [imageTasks, task?.image_id]);
+    const autoLabelBadge = AUTO_LABEL_STATES[autoLabelState];
+    const projectName = `Project ${String(projectId).slice(0, 8)}`;
+
+    useEffect(() => {
+        if (saveState === "saved")
+            toast({
+                title: "Changes saved",
+                description: `Revision ${revision} is synced to the project.`,
+                tone: "success",
+            });
+        if (saveState === "error")
+            toast({
+                title: "Save failed",
+                description: saveError?.message || "Your changes will retry after the next edit.",
+                tone: "danger",
+            });
+    }, [revision, saveError, saveState, toast]);
 
     return (
-        <div className="flex flex-col h-screen max-h-screen bg-background-dark overflow-hidden font-display text-slate-100">
-            <header className="h-16 flex-shrink-0 border-b border-primary/20 bg-background-dark/80 backdrop-blur px-4 flex items-center justify-between z-10 w-full">
-                <div className="flex flex-1 items-center gap-6">
-                    <div className="flex items-center gap-3">
-                        <Link to="/projects" className="text-primary/50 hover:text-primary transition-colors duration-150">
-                            <span className="material-symbols-outlined text-[24px]">dashboard</span>
-                        </Link>
-                        <div className="w-px h-6 bg-primary/20" />
-                        <div className="flex flex-col">
-                            <span className="text-[10px] text-primary/70 font-mono tracking-widest uppercase font-bold">Active Task</span>
-                            <span className="font-mono text-sm text-primary font-bold tracking-wider">
-                                {task ? task.id.slice(0, 8) : "AWAITING"}
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-page font-sans text-ink">
+            <BreadcrumbBar
+                projectId={projectId}
+                projectName={projectName}
+                currentIndex={currentIndex}
+                total={imageTasks.length}
+                undo={undo}
+                redo={redo}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                saveState={saveState}
+                saveError={saveError}
+            />
+            {draftToRecover && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-warning-light bg-warning-light px-4 py-2.5 text-xs text-warning">
+                    <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                            history
+                        </span>
+                        <span>
+                            Unsaved local draft found from a previous session (rev{" "}
+                            {draftToRecover.revision}).
+                        </span>
+                    </div>
+                    <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={discardDraft}>
+                            Discard
+                        </Button>
+                        <Button size="sm" onClick={restoreDraft}>
+                            Restore draft
+                        </Button>
+                    </div>
+                </div>
+            )}
+            {saveState === "conflict" && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-warning-light bg-warning-light px-4 py-2.5 text-xs text-warning">
+                    <div className="flex items-center gap-2">
+                        <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                            warning
+                        </span>
+                        <span>
+                            Newer changes exist on the server (revision {conflictRevision}). Your
+                            local draft is preserved.
+                        </span>
+                    </div>
+                    <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => reloadFromServer()}>
+                            Reload
+                        </Button>
+                        <Button size="sm" onClick={() => replaceLocal()}>
+                            Keep local
+                        </Button>
+                    </div>
+                </div>
+            )}
+            {saveState === "error" && saveError && (
+                <div className="flex shrink-0 items-center gap-2 border-b border-danger-light bg-danger-light px-4 py-2.5 text-xs text-danger">
+                    <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                        error
+                    </span>
+                    Save failed: {saveError.message}. Your changes will retry after the next edit.
+                </div>
+            )}
+            {uploads.length > 0 && (
+                <div className="z-20 flex max-h-32 shrink-0 flex-col gap-1 overflow-y-auto border-b border-line bg-surface px-4 py-2 thin-scrollbar">
+                    {uploads.map((row) => (
+                        <div
+                            key={row.id}
+                            className="flex items-center justify-between gap-3 text-xs"
+                        >
+                            <span className="truncate text-secondary">{row.name}</span>
+                            <span
+                                className={cn(
+                                    "font-mono text-[10px] uppercase tracking-wider",
+                                    row.state === "completed" && "text-success",
+                                    row.state === "failed" && "text-danger",
+                                    row.state !== "completed" &&
+                                        row.state !== "failed" &&
+                                        "text-warning"
+                                )}
+                            >
+                                {stateLabels[row.state]}
                             </span>
                         </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 ml-4 bg-primary/5 rounded border border-primary/20 px-3 py-1">
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-primary animate-pulse"></span>
-                        <span className="text-xs text-primary font-mono font-bold">{status}</span>
-                        {saving && <span className="text-xs text-[#F59E0B] font-mono ml-2 font-bold">Autosaving...</span>}
-                    </div>
-                </div>
-
-                <div className="flex flex-1 justify-center px-4">
-                    <ToolPalette />
-                </div>
-
-                <div className="flex flex-1 justify-end items-center gap-3">
-                    <div className="hidden md:flex items-center gap-4 mr-4 text-xs font-mono text-primary/70 font-bold">
-                        <span className="flex gap-1.5 items-center">TOT: <strong className="text-slate-100">{annotations.length}</strong></span>
-                        <span className="flex gap-1.5 items-center">MAN: <strong className="text-slate-100">{manualCount}</strong></span>
-                        <span className="flex gap-1.5 items-center text-primary">
-                            <span className="material-symbols-outlined text-[14px]">memory</span> AUTO: <strong className="text-primary">{autoCount}</strong>
-                        </span>
-                        <Badge variant="outline" className="border-primary/30 text-primary">REV {revision}</Badge>
-                    </div>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={handleLogout}
-                        disabled={loggingOut}
-                        className="text-primary/50 hover:text-red-400 hover:bg-red-400/10"
-                    >
-                        <span className={`material-symbols-outlined text-[16px] ${loggingOut ? "animate-pulse" : ""}`}>logout</span>
-                    </Button>
-                </div>
-            </header>
-
-            <div className="h-12 flex-shrink-0 border-b border-primary/20 bg-background-dark/95 px-4 flex items-center justify-between z-10 w-full">
-                <div className="flex gap-2">
-                    <Button variant="secondary" size="sm" onClick={handleLoadNext} className="h-8 text-xs font-mono font-bold bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20">
-                        <span className="material-symbols-outlined text-[14px] mr-2">fast_forward</span> Load Next Chunk
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={onAutoLabel} disabled={!task} className="h-8 text-xs font-mono border-purple-500/30 text-purple-400 hover:bg-purple-500/10 font-bold">
-                        <span className="material-symbols-outlined text-[14px] mr-2">memory</span> Auto-Process
-                    </Button>
-                    <label className="inline-flex items-center justify-center rounded text-xs font-bold transition-colors duration-150 border border-primary/20 bg-background-dark text-slate-100 hover:bg-primary/5 hover:text-primary h-8 px-3 cursor-pointer font-mono uppercase tracking-wider">
-                        <span className="material-symbols-outlined text-[14px] mr-2">upload</span>
-                        {uploading ? "Ingesting..." : "Ingest Media"}
-                        <input type="file" accept="image/*" multiple onChange={onUpload} hidden disabled={uploading} />
-                    </label>
-                </div>
-                <div className="flex gap-2">
-                    {canSeeReview(projectRole) && (
-                        <Button variant="ghost" size="sm" asChild className="h-8 text-xs text-slate-300 font-bold hover:text-primary hover:bg-primary/5 uppercase tracking-wider">
-                            <Link to={`/projects/${projectId}/review`}><span className="material-symbols-outlined text-[14px] mr-2">checklist</span> Review Space</Link>
-                        </Button>
+                    ))}
+                    {summary && (
+                        <p className="border-t border-line pt-1 text-xs text-secondary">
+                            Uploaded {summary.ok} of {summary.total}
+                            {summary.failed ? `; ${summary.failed} failed` : ""}.
+                        </p>
                     )}
-                    <Button variant="ghost" size="sm" asChild className="h-8 text-xs text-slate-400 font-bold hover:text-primary hover:bg-primary/5 uppercase tracking-wider">
-                        <Link to={`/projects/${projectId}/exports`}><span className="material-symbols-outlined text-[14px] mr-2">download</span> Exports</Link>
-                    </Button>
                 </div>
-            </div>
-
-            <div className="flex-1 flex min-h-0 bg-background-dark/50 p-4">
-                <div className="flex-1 relative flex overflow-hidden rounded bg-[#0A1112] shadow-none min-h-[400px]">
+            )}
+            <div className="relative flex min-h-0 flex-1">
+                <ToolStrip />
+                <section
+                    className="workspace-canvas relative min-w-0 flex-1 overflow-hidden"
+                    aria-label="Annotation canvas"
+                >
                     {!task?.image ? (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center m-8 border border-primary/20 rounded-lg bg-primary/5">
-                            <span className="material-symbols-outlined text-[48px] text-primary/30 mb-4">desktop_windows</span>
-                            <h3 className="text-base font-bold text-slate-100 mb-1 font-mono uppercase tracking-widest">Matrix Offline</h3>
-                            <p className="text-slate-400 text-center max-w-sm text-sm">Ingest media or load a chunk to initialize the annotation canvas.</p>
-                        </div>
+                        imageTasksLoading ? (
+                            <div className="flex h-full items-center justify-center p-8">
+                                <div className="w-full max-w-3xl">
+                                    <Skeleton className="aspect-[16/10] w-full" />
+                                    <div className="mt-3 flex justify-center gap-2">
+                                        <Skeleton className="h-8 w-24" />
+                                        <Skeleton className="h-8 w-24" />
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+                                <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-primary-subtle text-primary">
+                                    <span
+                                        className="material-symbols-outlined text-[24px]"
+                                        aria-hidden="true"
+                                    >
+                                        image
+                                    </span>
+                                </span>
+                                <h2 className="font-display text-lg font-semibold text-ink">
+                                    No image selected
+                                </h2>
+                                <p className="mt-2 max-w-sm text-sm leading-6 text-secondary">
+                                    Upload images or load the next task to start annotating.
+                                </p>
+                                <Button onClick={handleLoadNext} className="mt-5">
+                                    Load next image
+                                </Button>
+                            </div>
+                        )
                     ) : (
-                        <div className="w-full h-full flex items-center justify-center overflow-hidden" style={{ cursor: "crosshair" }}>
-                            <CanvasStage imageUrl={task.image.download_url || ""} imageWidth={task.image.width} imageHeight={task.image.height} />
+                        <div className="h-full w-full" style={{ cursor: "crosshair" }}>
+                            <CanvasStage
+                                imageUrl={task.image.download_url || ""}
+                                imageWidth={task.image.width}
+                                imageHeight={task.image.height}
+                            />
                         </div>
                     )}
+                    {inspectorOpen && (
+                        <button
+                            type="button"
+                            className="fixed inset-0 z-30 cursor-default bg-slate-900/40 backdrop-blur-sm lg:hidden"
+                            onClick={() => setInspectorOpen(false)}
+                            aria-label="Close inspector"
+                        />
+                    )}
+                </section>
+                <div
+                    className={cn(
+                        "fixed bottom-0 right-0 top-13 z-40 w-[min(88vw,340px)] transition-transform duration-200 lg:static lg:z-auto lg:block lg:w-[300px] lg:translate-x-0",
+                        inspectorOpen ? "translate-x-0" : "translate-x-full lg:hidden"
+                    )}
+                >
+                    <AnnotationSidebar
+                        imageTasks={imageTasks}
+                        currentImageId={task?.image_id}
+                        onSelectImage={loadTask}
+                        imageTasksLoading={imageTasksLoading}
+                    />
                 </div>
-
-                <div className="w-80 flex-shrink-0 flex flex-col z-20 ml-4 rounded border border-primary/20 bg-background-dark/80 overflow-hidden">
-                    {task?.image ? (
-                        <div className="h-full overflow-y-auto w-full custom-scrollbar">
-                            <AnnotationSidebar />
-                        </div>
+                <button
+                    type="button"
+                    onClick={() => setInspectorOpen((value) => !value)}
+                    className="absolute right-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-secondary shadow-md lg:hidden"
+                    aria-label={inspectorOpen ? "Close inspector" : "Open inspector"}
+                >
+                    <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+                        {inspectorOpen ? "close" : "dock_to_right"}
+                    </span>
+                </button>
+            </div>
+            <ActionBar
+                onUpload={onUpload}
+                uploading={uploading}
+                onAutoLabel={onAutoLabel}
+                autoLabelDisabled={!task || autoLabelState === "queued"}
+                onNext={handleLoadNext}
+                autoLabelLabel={autoLabelBadge?.label || "Auto-label"}
+                autoLabelState={autoLabelState}
+                onNoObjects={task ? onNoObjects : undefined}
+                noObjectsDisabled={
+                    !task ||
+                    annotations.length > 0 ||
+                    saveState === "dirty" ||
+                    saveState === "saving" ||
+                    autoLabelState === "queued"
+                }
+            />
+            <div className="flex h-6 shrink-0 items-center justify-between border-t border-line bg-surface/90 px-4 font-mono text-[10px] tracking-[0.08em] text-secondary">
+                <div className="flex items-center gap-3">
+                    <span className="flex items-center gap-1.5 font-semibold text-ink">
+                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-primary" />
+                        {annotations.length}{" "}
+                        {annotations.length === 1 ? "annotation" : "annotations"}
+                    </span>
+                    <span className="text-line-hover">•</span>
+                    <span>rev {revision}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                    {autoLabelState === "queued" ? (
+                        <span className="flex items-center gap-1.5 font-semibold text-primary">
+                            <span className="inline-block h-1.5 w-1.5 animate-ping rounded-full bg-primary" />
+                            Auto-labeling in progress
+                        </span>
+                    ) : autoLabelState === "completed" ? (
+                        <span className="flex items-center gap-1 font-semibold text-success">
+                            <span className="material-symbols-outlined text-[13px]">
+                                check_circle
+                            </span>
+                            Auto-label synced
+                        </span>
                     ) : (
-                        <div className="h-full flex items-center justify-center">
-                            <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary/50 animate-pulse">Awaiting Data stream...</span>
-                        </div>
+                        <span
+                            className={cn(
+                                "truncate max-w-[320px]",
+                                autoLabelBadge?.tone || "text-quiet"
+                            )}
+                        >
+                            {status}
+                        </span>
                     )}
                 </div>
             </div>

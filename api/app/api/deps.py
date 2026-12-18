@@ -1,23 +1,23 @@
 from uuid import UUID
+from typing import Callable
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt.exceptions import PyJWTError as JWTError
+from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
+from app.access import (
+    AuthorizationError,
+    ProjectMembershipRequiredError,
+    resolve_project_role,
+)
 from app.core.config import get_settings
 from app.core.security import decode_token
 from app.db.session import get_db
 from app.models import ProjectMembership, ProjectRole, User
 
+
 bearer_scheme = HTTPBearer(auto_error=False)
-
-
-ROLE_ORDER = {
-    "annotator": 1,
-    "reviewer": 2,
-    "admin": 3,
-}
 
 
 def _auth_error() -> HTTPException:
@@ -50,7 +50,7 @@ def get_current_user(
     try:
         payload = decode_token(token, expected_type="access")
         subject = payload.get("sub")
-    except JWTError as exc:
+    except PyJWTError as exc:
         raise _auth_error() from exc
     if not subject:
         raise _auth_error()
@@ -61,30 +61,30 @@ def get_current_user(
     return user
 
 
-def get_project_membership(
-    db: Session,
-    user_id: UUID,
-    project_id: UUID,
-) -> ProjectMembership | None:
-    return (
-        db.query(ProjectMembership)
-        .filter(ProjectMembership.user_id == user_id, ProjectMembership.project_id == project_id)
-        .one_or_none()
-    )
-
-
 def require_project_role(
     db: Session,
     current_user: User,
     project_id: UUID,
     min_role: ProjectRole = ProjectRole.annotator,
 ) -> ProjectMembership | None:
-    if current_user.global_role.value == "admin":
-        return None
-    membership = get_project_membership(db, current_user.id, project_id)
-    if not membership:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="project membership required")
-    if ROLE_ORDER[membership.role.value] < ROLE_ORDER[min_role.value]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient project role")
-    return membership
+    """HTTP wrapper over the domain authorization context."""
+    try:
+        return resolve_project_role(db, current_user, project_id, min_role)
+    except ProjectMembershipRequiredError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="project membership required") from exc
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient project role") from exc
 
+
+def authorization_context(db: Session, actor: User) -> Callable[..., ProjectMembership | None]:
+    """Policy callable handed to domain services (plan §4.4).
+
+    Services call ``authorize(project_id, min_role=...)``. The wrapper
+    keeps HTTP status mapping out of the domain: authorization failures
+    surface as HTTP 403 exactly as ``require_project_role`` did.
+    """
+
+    def authorize(project_id: UUID, *, min_role: ProjectRole) -> ProjectMembership | None:
+        return require_project_role(db, actor, project_id, min_role)
+
+    return authorize

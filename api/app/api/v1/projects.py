@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_project_role
 from app.core.security import normalize_email
 from app.db.session import get_db
-from app.models import Project, ProjectMembership, ProjectRole, Task, TaskStatus, User
-from app.schemas.image import TaskResponse
+from app.models import ExportJob, Image, Project, ProjectMembership, ProjectRole, Task, TaskStatus, UploadIntent, User
+from app.schemas.image import ImageResponse, TaskResponse, TaskStatsResponse
 from app.schemas.project import (
     MembershipResponse,
     MembershipUpsertRequest,
@@ -16,6 +16,9 @@ from app.schemas.project import (
     ProjectResponse,
 )
 from app.services.audit import write_audit_log
+from app.core.config import get_settings
+from app.storage import get_storage_backend
+from app.api.v1.exports import query_project_exports
 
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -27,7 +30,8 @@ def create_project(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ProjectResponse:
-    # ⚡ Bolt Optimization: Generate UUID upfront to avoid db.flush() overhead, but restore flush before write_audit_log to prevent ForeignKeyViolation.
+    # The UUID is generated up front so SQLAlchemy does not flush to get one.
+    # A flush still happens before write_audit_log so its FK (project) exists.
     project_id = uuid4()
     project = Project(id=project_id, name=payload.name, description=payload.description, created_by=current_user.id)
     db.add(project)
@@ -142,18 +146,42 @@ def delete_project(
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project not found")
 
-    db.delete(project)
+    project_name = project.name
 
+    # Collect storage object keys before deleting database rows
+    image_keys = [
+        row[0] for row in db.query(Image.object_key).filter(Image.project_id == project_id).all() if row[0]
+    ]
+    export_keys = [
+        row[0] for row in db.query(ExportJob.object_key).filter(ExportJob.project_id == project_id).all() if row[0]
+    ]
+    intent_keys = [
+        row[0] for row in db.query(UploadIntent.object_key).filter(UploadIntent.project_id == project_id).all() if row[0]
+    ]
+    keys_to_delete = image_keys + export_keys + intent_keys
+
+    # Write audit log before deleting project to preserve foreign key integrity
     write_audit_log(
         db,
         actor_id=current_user.id,
-        project_id=project_id,
+        project_id=None,
         entity_type="project",
         entity_id=project_id,
         action="project_deleted",
-        payload={"name": project.name},
+        payload={"name": project_name},
     )
+
+    db.delete(project)
     db.commit()
+
+    # Clean up storage binaries
+    storage = get_storage_backend()
+    for key in keys_to_delete:
+        try:
+            storage.delete(key)
+        except Exception:
+            pass
+
     return None
 
 
@@ -242,18 +270,20 @@ def upsert_membership(
 def list_tasks(
     project_id: UUID,
     status_filter: str | None = Query(default=None, alias="status"),
+    image_limit: int = Query(default=0, alias="include_images", ge=0, le=50),
+    result_limit: int = Query(default=200, alias="limit", ge=1, le=200),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[TaskResponse]:
     require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
-    query = db.query(Task).filter(Task.project_id == project_id)
+    query = db.query(Task, Image).join(Image, Image.id == Task.image_id).filter(Task.project_id == project_id)
     if status_filter:
         try:
             parsed_status = TaskStatus(status_filter)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid task status") from exc
         query = query.filter(Task.status == parsed_status)
-    tasks = query.order_by(Task.updated_at.desc()).limit(200).all()
+    tasks = query.order_by(Task.updated_at.desc()).limit(result_limit).all()
     return [
         TaskResponse(
             id=t.id,
@@ -263,7 +293,111 @@ def list_tasks(
             assigned_to=t.assigned_to,
             created_at=t.created_at,
             updated_at=t.updated_at,
-            image=None,
+            image=(
+                ImageResponse(
+                    id=image.id,
+                    project_id=image.project_id,
+                    object_key=image.object_key,
+                    original_filename=image.original_filename,
+                    width=image.width,
+                    height=image.height,
+                    checksum=image.checksum,
+                    annotation_revision=image.annotation_revision,
+                    uploaded_by=image.uploaded_by,
+                    created_at=image.created_at,
+                    download_url=get_storage_backend()
+                    .create_download_target(
+                        object_key=image.object_key,
+                        expires_in=get_settings().minio_presign_expiry_seconds,
+                    )
+                    .url,
+                )
+                if index < image_limit
+                else None
+            ),
         )
-        for t in tasks
+        for index, (t, image) in enumerate(tasks)
     ]
+
+
+@router.get("/{project_id}/task-stats", response_model=TaskStatsResponse)
+def get_task_stats(
+    project_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TaskStatsResponse:
+    require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
+    rows = (
+        db.query(Task.status, func.count(Task.id))
+        .filter(Task.project_id == project_id)
+        .group_by(Task.status)
+        .all()
+    )
+    counts = {task_status.value: int(count) for task_status, count in rows}
+    return TaskStatsResponse(
+        total=sum(counts.values()),
+        open=counts.get(TaskStatus.open.value, 0),
+        in_progress=counts.get(TaskStatus.in_progress.value, 0),
+        in_review=counts.get(TaskStatus.in_review.value, 0),
+        done=counts.get(TaskStatus.done.value, 0),
+    )
+
+
+@router.get("/{project_id}/dashboard")
+def get_project_dashboard(
+    project_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, current_user, project_id, min_role=ProjectRole.annotator)
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="project not found")
+
+    tasks = (
+        db.query(Task, Image)
+        .join(Image, Image.id == Task.image_id)
+        .filter(Task.project_id == project_id)
+        .order_by(Task.updated_at.desc())
+        .limit(8)
+        .all()
+    )
+
+    stats_rows = (
+        db.query(Task.status, func.count(Task.id))
+        .filter(Task.project_id == project_id)
+        .group_by(Task.status)
+        .all()
+    )
+    counts = {task_status.value: int(count) for task_status, count in stats_rows}
+    stats = {
+        "total": sum(counts.values()),
+        "open": counts.get(TaskStatus.open.value, 0),
+        "in_progress": counts.get(TaskStatus.in_progress.value, 0),
+        "in_review": counts.get(TaskStatus.in_review.value, 0),
+        "done": counts.get(TaskStatus.done.value, 0),
+    }
+
+    exports = query_project_exports(db, project_id, limit=8)
+
+    return {
+        "project": {
+            "id": str(project.id),
+            "name": project.name,
+            "description": project.description,
+            "created_at": project.created_at.isoformat() if project.created_at else None,
+        },
+        "tasks": [
+            {
+                "id": str(t.id),
+                "project_id": str(t.project_id),
+                "image_id": str(t.image_id),
+                "status": t.status.value,
+            }
+            for t, _ in tasks
+        ] if tasks and isinstance(tasks[0], tuple) else [],
+        "stats": stats,
+        "exports": exports,
+        "activities": [],
+        "next_action": None,
+    }

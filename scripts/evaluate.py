@@ -34,13 +34,13 @@ def main() -> None:
         class_balance = max(0.0, 1.0 - (max_dev / max(avg, 1.0)))
 
     metrics = {
+        "evaluation_type": "dataset_statistics",
         "image_count": image_count,
         "approved_annotation_count": ann_count,
         "annotation_density": density,
         "train_images": int(split_counts.get("train", {}).get("images", 0)),
         "val_images": int(split_counts.get("val", {}).get("images", 0)),
         "class_balance_score": round(class_balance, 4),
-        "quality_proxy_score": round(min(1.0, 0.2 + density / 8.0 + class_balance * 0.2), 4),
     }
     output_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print(f"Evaluation metrics written to {output_path}")

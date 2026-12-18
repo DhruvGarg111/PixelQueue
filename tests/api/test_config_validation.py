@@ -35,3 +35,28 @@ def test_production_validators_for_minio_secrets():
     )
     assert settings_prod.minio_access_key == "secureaccesskey"
     assert settings_prod.minio_secret_key == "securesecretkey"
+
+
+def test_local_storage_requires_secret_and_single_node():
+    with pytest.raises(ValidationError, match="LOCAL_STORAGE_URL_SECRET"):
+        Settings(storage_backend="local")
+
+    with pytest.raises(ValidationError, match="single-node"):
+        Settings(storage_backend="local", local_storage_url_secret="secret", deployment_mode="multi")
+
+    settings = Settings(storage_backend="local", local_storage_url_secret="secret")
+    assert settings.storage_backend == "local"
+
+
+def test_production_local_storage_rejects_placeholder_secret():
+    with pytest.raises(ValidationError, match="LOCAL_STORAGE_URL_SECRET"):
+        Settings(
+            app_env="production",
+            storage_backend="local",
+            local_storage_url_secret="change-me-local-storage-secret",
+            minio_access_key="secureaccesskey",
+            minio_secret_key="securesecretkey",
+            jwt_secret_key="a-random-secure-jwt-secret-key-123456789",
+            auth_cookie_secure=True,
+            cors_origin="http://example.com",
+        )

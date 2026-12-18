@@ -3,17 +3,21 @@ from __future__ import annotations
 import io
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from uuid import uuid4
 
 import requests
+import pytest
 from PIL import Image
+
+pytestmark = pytest.mark.live
 
 
 API_URL = os.getenv("API_URL", "http://localhost:8000")
 
 
 def api(method: str, path: str, token: str | None = None, payload: dict | None = None):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "X-Forwarded-For": f"2001:db8::{uuid4()}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     response = requests.request(method, f"{API_URL}{path}", json=payload, headers=headers, timeout=30)
@@ -45,7 +49,7 @@ def test_revision_conflict_review_and_export_lifecycle():
         "POST",
         "/api/v1/projects",
         token=admin,
-        payload={"name": f"API Test Project {datetime.utcnow().isoformat()}", "description": "workflow test"},
+        payload={"name": f"API Test Project {datetime.now(timezone.utc).isoformat()}", "description": "workflow test"},
     )
     project_id = project["id"]
     api("POST", f"/api/v1/projects/{project_id}/members", token=admin, payload={"user_id": annotator_id, "role": "annotator"})

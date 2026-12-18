@@ -23,15 +23,17 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             return self._ensure_csrf_cookie(request, response, settings)
 
         # Skip check for exempt endpoints
-        if request.url.path in CSRF_EXEMPT_PATHS:
+        local_upload_prefix = f"{settings.local_storage_url_prefix.rstrip('/')}/upload/"
+        if request.url.path in CSRF_EXEMPT_PATHS or request.url.path.startswith(local_upload_prefix):
             response = await call_next(request)
             return self._ensure_csrf_cookie(request, response, settings)
 
         # Only enforce when cookie auth is in use (not Bearer)
         auth_header = request.headers.get("authorization", "")
         access_cookie = request.cookies.get(settings.access_token_cookie_name)
+        refresh_cookie = request.cookies.get(settings.refresh_token_cookie_name)
 
-        if access_cookie and not auth_header.lower().startswith("bearer "):
+        if (access_cookie or refresh_cookie) and not auth_header.lower().startswith("bearer "):
             csrf_cookie = request.cookies.get("csrf_token")
             csrf_header = request.headers.get("x-csrf-token")
 

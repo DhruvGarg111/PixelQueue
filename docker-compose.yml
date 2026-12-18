@@ -7,10 +7,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -24,7 +23,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -41,8 +40,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     networks:
@@ -62,25 +61,11 @@ services:
     networks:
       - annotation_net
 
-  ml-service:
-    build:
-      context: ./ml-service
-    restart: unless-stopped
-    environment:
-      DEFAULT_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
-    ports:
-      - "${ML_SERVICE_PORT:-8002}:8002"
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8002/healthz || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 20
-    networks:
-      - annotation_net
-
   api:
     build:
-      context: ./api
+      context: .
+      dockerfile: ./Dockerfile
+      target: web
     restart: unless-stopped
     depends_on:
       postgres:
@@ -89,8 +74,6 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
-      ml-service:
-        condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
@@ -98,8 +81,8 @@ services:
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      ML_SERVICE_URL: ${ML_SERVICE_URL}
       DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
+      AUTO_LABEL_FALLBACK: ${AUTO_LABEL_FALLBACK:-true}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
@@ -121,12 +104,13 @@ services:
       AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
       CORS_ORIGIN: ${CORS_ORIGIN}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/readyz || exit 1"]
       interval: 10s
@@ -138,7 +122,8 @@ services:
   worker:
     build:
       context: .
-      dockerfile: ./worker/Dockerfile
+      dockerfile: ./Dockerfile
+      target: worker
     restart: unless-stopped
     depends_on:
       postgres:
@@ -147,18 +132,14 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
-      ml-service:
-        condition: service_healthy
-      api:
-        condition: service_healthy
     environment:
       LOG_LEVEL: ${LOG_LEVEL}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      ML_SERVICE_URL: ${ML_SERVICE_URL}
       DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
+      AUTO_LABEL_FALLBACK: ${AUTO_LABEL_FALLBACK:-true}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
@@ -167,48 +148,81 @@ services:
     networks:
       - annotation_net
 
-  bootstrap:
+  compact:
+    profiles: [compact]
     build:
       context: .
-      dockerfile: ./worker/Dockerfile
-    profiles: ["tools"]
+      target: compact
+    restart: unless-stopped
     depends_on:
-      api:
+      postgres:
         condition: service_healthy
     environment:
+      APP_ENV: ${APP_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      ML_SERVICE_URL: ${ML_SERVICE_URL}
-      DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER}
-      MINIO_ENDPOINT: ${MINIO_ENDPOINT}
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
-      MINIO_SECURE: ${MINIO_SECURE}
-      MINIO_BUCKET: ${MINIO_BUCKET}
-    command: ["python", "scripts/bootstrap_data.py"]
+      STORAGE_BACKEND: local
+      JOB_BACKEND: database
+      EVENT_BACKEND: database
+      REDIS_URL: ""
+      DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-single}
+      LOCAL_STORAGE_ROOT: /workspace/data/objects
+      LOCAL_STORAGE_URL_SECRET: ${LOCAL_STORAGE_URL_SECRET:-}
+      LOCAL_STORAGE_PUBLIC_BASE_URL: ${COMPACT_PUBLIC_BASE_URL:-http://localhost:${COMPACT_PORT:-8010}}
+      JOB_POLL_INTERVAL_SECONDS: ${JOB_POLL_INTERVAL_SECONDS:-1}
+      JOB_LEASE_SECONDS: ${JOB_LEASE_SECONDS:-300}
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-30}
+      DEFAULT_AUTO_LABEL_PROVIDER: ${DEFAULT_AUTO_LABEL_PROVIDER:-yolo_seg}
+      AUTO_LABEL_FALLBACK: ${AUTO_LABEL_FALLBACK:-false}
+      MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES}
+      ALLOWED_IMAGE_CONTENT_TYPES: ${ALLOWED_IMAGE_CONTENT_TYPES}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JWT_ALGORITHM: ${JWT_ALGORITHM}
+      JWT_ACCESS_TOKEN_MINUTES: ${JWT_ACCESS_TOKEN_MINUTES}
+      JWT_REFRESH_TOKEN_MINUTES: ${JWT_REFRESH_TOKEN_MINUTES}
+      ACCESS_TOKEN_COOKIE_NAME: ${ACCESS_TOKEN_COOKIE_NAME:-pixelqueue_access}
+      REFRESH_TOKEN_COOKIE_NAME: ${REFRESH_TOKEN_COOKIE_NAME:-pixelqueue_refresh}
+      ACCESS_TOKEN_COOKIE_PATH: ${ACCESS_TOKEN_COOKIE_PATH:-/api}
+      REFRESH_TOKEN_COOKIE_PATH: ${REFRESH_TOKEN_COOKIE_PATH:-/api/v1/auth}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      CORS_ORIGIN: ${COMPACT_CORS_ORIGIN:-http://localhost:${COMPACT_PORT:-8010}}
+      FRONTEND_URL: ${COMPACT_FRONTEND_URL:-http://localhost:${COMPACT_PORT:-8010}}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${COMPACT_GOOGLE_REDIRECT_URI:-}
+    ports:
+      - "127.0.0.1:${COMPACT_PORT:-8010}:8000"
+    volumes:
+      - compact_objects:/workspace/data/objects
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
     networks:
       - annotation_net
 
   frontend:
     build:
-      context: ./frontend
-      args:
-        VITE_API_URL: ${VITE_API_URL:-}
+      context: .
+      dockerfile: ./Dockerfile
+      target: frontend
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     ports:
-      - "${FRONTEND_PORT:-5173}:80"
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
     networks:
       - annotation_net
 
 volumes:
   postgres_data:
   minio_data:
+  compact_objects:
 
 networks:
   annotation_net:

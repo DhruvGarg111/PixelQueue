@@ -9,7 +9,14 @@ const SHORTCUTS = [
     { key: "b", label: "Bounding Box tool", action: (store) => store.setTool("bbox") },
     { key: "p", label: "Polygon tool", action: (store) => store.setTool("polygon") },
     { key: "v", label: "Select tool", action: (store) => store.setTool("select") },
-    { key: "Escape", label: "Deselect", action: (store) => { store.selectAnnotation(null); store.setTool("select"); } },
+    {
+        key: "Escape",
+        label: "Deselect",
+        action: (store) => {
+            store.selectAnnotation(null);
+            store.setTool("select");
+        },
+    },
     {
         key: "Delete",
         label: "Delete selected",
@@ -35,7 +42,7 @@ const SHORTCUTS = [
  * Returns the full shortcut list (for display in the cheat sheet).
  */
 export const SHORTCUT_LIST = SHORTCUTS.filter(
-    (s, i, arr) => arr.findIndex((x) => x.label === s.label) === i,
+    (s, i, arr) => arr.findIndex((x) => x.label === s.label) === i
 );
 
 /**
@@ -48,7 +55,12 @@ export function useKeyboardShortcuts({ onZoomIn, onZoomOut, onZoomReset } = {}) 
     useEffect(() => {
         const handler = (e) => {
             // Don't intercept when user is typing in an input
-            if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable) return;
+            if (
+                e.target.tagName === "INPUT" ||
+                e.target.tagName === "TEXTAREA" ||
+                e.target.isContentEditable
+            )
+                return;
 
             // Zoom shortcuts
             if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
@@ -68,10 +80,12 @@ export function useKeyboardShortcuts({ onZoomIn, onZoomOut, onZoomReset } = {}) 
             }
 
             for (const shortcut of SHORTCUTS) {
-                const ctrlMatch = shortcut.ctrl ? (e.ctrlKey || e.metaKey) : !(e.ctrlKey || e.metaKey);
+                const ctrlMatch = shortcut.ctrl
+                    ? e.ctrlKey || e.metaKey
+                    : !(e.ctrlKey || e.metaKey);
                 const shiftMatch = shortcut.shift ? e.shiftKey : !e.shiftKey;
-
-                if (e.key === shortcut.key && ctrlMatch && shiftMatch) {
+                const keyMatch = e.key.toLowerCase() === shortcut.key.toLowerCase();
+                if (keyMatch && ctrlMatch && shiftMatch) {
                     e.preventDefault();
                     shortcut.action(useAnnotationStore.getState());
                     return;

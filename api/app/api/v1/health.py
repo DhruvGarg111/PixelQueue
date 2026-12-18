@@ -5,7 +5,7 @@ from app.api.deps import get_current_user
 from app.core.metrics import metrics_response
 from app.db.session import SessionLocal
 from app.models import User, GlobalRole
-from app.services.minio_client import ensure_bucket
+from app.storage import get_storage_backend
 
 
 router = APIRouter(tags=["health"])
@@ -21,7 +21,7 @@ def readyz() -> dict:
     db = SessionLocal()
     try:
         db.execute(text("SELECT 1"))
-        ensure_bucket()
+        get_storage_backend().ensure_ready()
     finally:
         db.close()
     return {"ok": True}

@@ -1,29 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { getMe, login, register } from "../api";
 import { API_URL } from "../api/client";
 import { useAuthStore } from "../store/authStore";
 import { getErrorMessage } from "../utils/error";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
-
-const ACCESS_PANELS = [
-    {
-        label: "Cookie-backed sessions",
-        value: "No browser token vault",
-        detail: "Authentication now lives in secure HTTP-only cookies instead of localStorage copies.",
-    },
-    {
-        label: "Open team onboarding",
-        value: "Register, create, invite",
-        detail: "Every new account can open a workspace immediately and bring collaborators in by email.",
-    },
-    {
-        label: "Live workstreams",
-        value: "Annotate, review, export",
-        detail: "One control plane for image intake, revisioned QA, and dataset delivery.",
-    },
-];
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/Tabs";
 
 const PASSWORD_RULES = [
     "At least 8 characters",
@@ -33,78 +16,72 @@ const PASSWORD_RULES = [
 ];
 
 function validateAuthForm(mode, fields) {
-    if (mode === "register" && !fields.fullName.trim()) {
-        return "Full name is required";
-    }
-    if (!fields.email.trim()) {
-        return "Email address is required";
-    }
-    if (!fields.password) {
-        return "Password is required";
-    }
+    if (mode === "register" && !fields.fullName.trim()) return "Full name is required";
+    if (!fields.email.trim()) return "Email address is required";
+    if (!fields.password) return "Password is required";
     if (mode === "register") {
-        if (fields.password.length < 8) {
-            return "Password must be at least 8 characters";
-        }
-        if (!/[A-Z]/.test(fields.password)) {
-            return "Password must include an uppercase letter";
-        }
-        if (!/[a-z]/.test(fields.password)) {
-            return "Password must include a lowercase letter";
-        }
-        if (!/\d/.test(fields.password)) {
-            return "Password must include a number";
-        }
+        if (fields.password.length < 8) return "Password must be at least 8 characters";
+        if (!/[A-Z]/.test(fields.password)) return "Password must include an uppercase letter";
+        if (!/[a-z]/.test(fields.password)) return "Password must include a lowercase letter";
+        if (!/\d/.test(fields.password)) return "Password must include a number";
     }
     return null;
 }
 
+function BrandMark() {
+    return (
+        <span className="login-brand-mark" aria-hidden="true">
+            <span />
+        </span>
+    );
+}
+
+function WorkspaceIllustration() {
+    return (
+        <div className="login-illustration" aria-hidden="true">
+            <div className="login-plot-grid" />
+            <div className="login-plot-frame" />
+            <div className="login-plot-chip">
+                <span />
+                polygon tool
+            </div>
+            <div className="login-plot-note">
+                <span>vertex selection</span>
+                <span>reviewable geometry</span>
+            </div>
+        </div>
+    );
+}
+
 export function LoginPage({ mode = "login" }) {
     const navigate = useNavigate();
-    const me = useAuthStore((s) => s.me);
-    const bootstrapped = useAuthStore((s) => s.bootstrapped);
-    const setMe = useAuthStore((s) => s.setMe);
-    const [form, setForm] = useState({
-        fullName: "",
-        email: "",
-        password: "",
-    });
+    const location = useLocation();
+    const me = useAuthStore((state) => state.me);
+    const bootstrapped = useAuthStore((state) => state.bootstrapped);
+    const setMe = useAuthStore((state) => state.setMe);
+    const [form, setForm] = useState({ fullName: "", email: "", password: "" });
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
 
     useEffect(() => {
-        const params = new URLSearchParams(window.location.search);
-        const oauthError = params.get("oauth_error");
-    
-        if (oauthError) {
-            const errorMessages = {
-                invalid_state: "Security validation failed. Please try again.",
-                missing_code: "Authentication failed. Please retry.",
-                token_exchange_failed: "Google authentication failed.",
-                userinfo_failed: "Unable to fetch Google profile.",
-                email_not_verified: "Your Google email is not verified.",
-                google_auth_failed: "Something went wrong. Please try again.",
-                google_not_configured: "Google sign-in is not configured. Please use email/password.",
-            };
-    
-            setError(errorMessages[oauthError] || "Google login failed");
-    
-            // Clean URL
-            window.history.replaceState({}, document.title, window.location.pathname);
-        }
+        const oauthError = new URLSearchParams(window.location.search).get("oauth_error");
+        if (!oauthError) return;
+        const errorMessages = {
+            invalid_state: "Security validation failed. Please try again.",
+            missing_code: "Authentication failed. Please retry.",
+            token_exchange_failed: "Google authentication failed.",
+            userinfo_failed: "Unable to fetch Google profile.",
+            email_not_verified: "Your Google email is not verified.",
+            google_auth_failed: "Something went wrong. Please try again.",
+            google_not_configured: "Google sign-in is not configured. Please use email/password.",
+        };
+        setError(errorMessages[oauthError] || "Google login failed");
+        window.history.replaceState({}, document.title, window.location.pathname);
     }, []);
 
-    if (bootstrapped && me) {
-        return <Navigate to="/projects" replace />;
-    }
-
+    if (bootstrapped && me) return <Navigate to="/projects" replace />;
     const isRegister = mode === "register";
-    const eyebrow = isRegister ? "Open the command center" : "Return to the command center";
-    const title = isRegister ? "Register a new operator account" : "Sign in to the PixelQueue control plane";
-    const actionLabel = isRegister ? "Create Workspace Access" : "Authenticate Session";
-    const switchHref = isRegister ? "/login" : "/register";
-    const switchLabel = isRegister ? "Already have access?" : "Need an account?";
-    const switchCta = isRegister ? "Sign in" : "Register";
 
     function updateField(key, value) {
         setForm((current) => ({ ...current, [key]: value }));
@@ -113,22 +90,14 @@ export function LoginPage({ mode = "login" }) {
     async function onSubmit(event) {
         event.preventDefault();
         const validationError = validateAuthForm(mode, form);
-        if (validationError) {
-            setError(validationError);
-            return;
-        }
-
+        if (validationError) return setError(validationError);
         setLoading(true);
         setError(null);
         try {
-            if (isRegister) {
-                await register(form.fullName.trim(), form.email.trim(), form.password);
-            } else {
-                await login(form.email.trim(), form.password);
-            }
-            const profile = await getMe();
-            setMe(profile);
-            navigate("/projects", { replace: true });
+            if (isRegister) await register(form.fullName.trim(), form.email.trim(), form.password);
+            else await login(form.email.trim(), form.password);
+            setMe(await getMe());
+            navigate(location.state?.from?.pathname || "/projects", { replace: true });
         } catch (err) {
             setError(getErrorMessage(err, isRegister ? "Registration failed" : "Login failed"));
         } finally {
@@ -136,189 +105,227 @@ export function LoginPage({ mode = "login" }) {
         }
     }
 
+    function startGoogleOAuth() {
+        setLoading(true);
+        window.location.href = `${API_URL}/api/v1/auth/google/start`;
+    }
+
     return (
-        <main className="relative min-h-screen overflow-hidden bg-background-dark font-display text-slate-100 selection:bg-primary/25">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(13,223,242,0.18),transparent_30%),radial-gradient(circle_at_bottom_right,rgba(245,158,11,0.16),transparent_25%)]" />
-            <div className="absolute inset-0 opacity-60" style={{ backgroundImage: "linear-gradient(rgba(13,223,242,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(13,223,242,0.06) 1px, transparent 1px)", backgroundSize: "32px 32px" }} />
-            <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1360px] items-center px-4 py-6 sm:px-6 lg:px-8">
-                <div className="grid w-full gap-6 lg:grid-cols-[1.15fr,0.85fr]">
-                    <section className="relative overflow-hidden rounded-[28px] border border-primary/15 bg-[#07171a]/90 p-8 shadow-[0_0_60px_rgba(13,223,242,0.05)] lg:p-10">
-                        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(13,223,242,0.06),transparent_30%,rgba(245,158,11,0.05))]" />
-                        <div className="relative flex h-full flex-col">
-                            <div className="mb-10 flex items-center justify-between gap-4">
-                                <div className="flex items-center gap-3">
-                                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary">
-                                        <span className="material-symbols-outlined text-[28px]">view_quilt</span>
-                                    </div>
-                                    <div>
-                                        <p className="text-xs font-mono uppercase tracking-[0.35em] text-primary/70">PixelQueue</p>
-                                        <h1 className="text-xl font-bold text-slate-100">Vision workflow control</h1>
-                                    </div>
-                                </div>
-                                <div className="rounded-full border border-amber-400/25 bg-amber-400/10 px-4 py-2 text-[10px] font-mono uppercase tracking-[0.35em] text-amber-300">
-                                    First-party auth
-                                </div>
-                            </div>
-
-                            <div className="max-w-2xl space-y-6">
-                                <p className="text-[11px] font-mono uppercase tracking-[0.4em] text-primary/65">{eyebrow}</p>
-                                <h2 className="max-w-3xl text-4xl font-bold leading-[1.02] text-slate-50 sm:text-5xl xl:text-6xl">
-                                    Register operators, launch projects, and keep the annotation floor moving.
-                                </h2>
-                                <p className="max-w-xl text-base leading-7 text-slate-300">
-                                    PixelQueue now opens with a cleaner, safer access path: secure browser sessions, no third-party dependency, and a self-serve workspace model built for small vision teams that move fast.
-                                </p>
-                            </div>
-
-                            <div className="mt-10 grid gap-4 md:grid-cols-3">
-                                {ACCESS_PANELS.map((panel) => (
-                                    <div key={panel.label} className="rounded-2xl border border-primary/15 bg-background-dark/60 p-4">
-                                        <p className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/55">{panel.label}</p>
-                                        <h3 className="mt-3 text-lg font-bold text-slate-100">{panel.value}</h3>
-                                        <p className="mt-2 text-sm leading-6 text-slate-400">{panel.detail}</p>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div className="mt-auto pt-10">
-                                <div className="rounded-[24px] border border-primary/15 bg-[#081214]/90 p-5">
-                                    <div className="mb-4 flex items-center gap-3">
-                                        <span className="material-symbols-outlined text-primary text-[20px]">hub</span>
-                                        <p className="text-sm font-bold text-slate-100">Control plane notes</p>
-                                    </div>
-                                    <div className="grid gap-3 md:grid-cols-2">
-                                        <div className="rounded-2xl border border-primary/10 bg-primary/5 p-4">
-                                            <p className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/60">Onboarding</p>
-                                            <p className="mt-2 text-sm leading-6 text-slate-300">New users can create projects immediately and invite teammates from the project surface.</p>
-                                        </div>
-                                        <div className="rounded-2xl border border-primary/10 bg-primary/5 p-4">
-                                            <p className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/60">Sessions</p>
-                                            <p className="mt-2 text-sm leading-6 text-slate-300">Access is refreshed through HTTP-only cookies instead of browser-stored tokens.</p>
-                                        </div>
-                                    </div>
-                                </div>
+        <main className="login-shell min-h-screen font-sans text-ink selection:bg-primary-light">
+            <div className="grid min-h-screen min-w-0 grid-cols-1 lg:grid-cols-2">
+                <section className="flex min-w-0 items-center justify-center px-5 py-10 sm:px-10 lg:px-14">
+                    <div className="login-form-card min-w-0 w-full max-w-full rounded-2xl border border-line/80 bg-surface/90 p-7 shadow-xl backdrop-blur-xl sm:max-w-md sm:p-10">
+                        <div className="flex items-center gap-3">
+                            <BrandMark />
+                            <div>
+                                <span className="block font-display text-lg font-bold tracking-[-0.04em]">
+                                    PixelQueue
+                                </span>
+                                <span className="mt-1 block font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-quiet">
+                                    Annotation operations
+                                </span>
                             </div>
                         </div>
-                    </section>
+                        <h1 className="mt-8 font-display text-2xl font-bold leading-tight tracking-[-0.045em] text-ink sm:text-3xl">
+                            {isRegister
+                                ? "Create your PixelQueue account"
+                                : "Sign in to PixelQueue"}
+                        </h1>
+                        <p className="mt-3 max-w-sm text-sm leading-6 text-secondary">
+                            {isRegister
+                                ? "Start building reliable vision datasets with your team."
+                                : "Welcome back. Continue your annotation workflow."}
+                        </p>
 
-                    <section className="relative overflow-hidden rounded-[28px] border border-primary/15 bg-[#061214]/90 p-7 shadow-[0_0_50px_rgba(0,0,0,0.25)] sm:p-8 lg:p-10">
-                        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/60 to-transparent" />
-                        <div className="relative mx-auto flex h-full w-full max-w-md flex-col">
-                            <div className="mb-8 flex items-center justify-between gap-3">
-                                <div>
-                                    <p className="text-[11px] font-mono uppercase tracking-[0.35em] text-primary/60">{eyebrow}</p>
-                                    <h2 className="mt-3 text-3xl font-bold text-slate-100">{isRegister ? "Create account" : "Sign in"}</h2>
+                        <Tabs
+                            value={mode}
+                            onValueChange={(value) =>
+                                navigate(value === "login" ? "/login" : "/register")
+                            }
+                            className="mt-7"
+                        >
+                            <TabsList>
+                                <TabsTrigger value="login">Sign in</TabsTrigger>
+                                <TabsTrigger value="register">Register</TabsTrigger>
+                            </TabsList>
+                            <TabsContent value="login" forceMount className="sr-only">
+                                Sign-in form
+                            </TabsContent>
+                            <TabsContent value="register" forceMount className="sr-only">
+                                Registration form
+                            </TabsContent>
+                        </Tabs>
+
+                        {isRegister && (
+                            <div className="mt-5 rounded-lg border border-primary-light bg-primary-subtle px-4 py-3">
+                                <p className="text-xs font-semibold text-ink">
+                                    Password requirements
+                                </p>
+                                <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-secondary">
+                                    {PASSWORD_RULES.map((rule) => (
+                                        <span key={rule} className="flex items-center gap-1.5">
+                                            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                                            {rule}
+                                        </span>
+                                    ))}
                                 </div>
-                                <div className="rounded-2xl border border-primary/15 bg-primary/10 px-3 py-2 text-right">
-                                    <p className="text-[10px] font-mono uppercase tracking-[0.28em] text-primary/60">Mode</p>
-                                    <p className="mt-1 text-sm font-semibold text-slate-100">{isRegister ? "Registration" : "Authentication"}</p>
-                                </div>
                             </div>
+                        )}
 
-                            <div className="mb-8 grid grid-cols-2 gap-2 rounded-2xl border border-primary/10 bg-background-dark/70 p-2">
-                                <Link
-                                    to="/login"
-                                    className={`rounded-xl px-4 py-3 text-center text-sm font-bold transition-colors ${!isRegister ? "bg-primary text-background-dark" : "text-slate-300 hover:bg-primary/10 hover:text-primary"}`}
-                                >
-                                    Sign in
-                                </Link>
-                                <Link
-                                    to="/register"
-                                    className={`rounded-xl px-4 py-3 text-center text-sm font-bold transition-colors ${isRegister ? "bg-primary text-background-dark" : "text-slate-300 hover:bg-primary/10 hover:text-primary"}`}
-                                >
-                                    Register
-                                </Link>
-                            </div>
-
-                            <div className="mb-8 rounded-2xl border border-primary/10 bg-primary/5 p-4">
-                                <p className="text-sm leading-6 text-slate-300">{title}</p>
-                                {isRegister && (
-                                    <ul className="mt-4 grid gap-2 text-xs text-slate-400">
-                                        {PASSWORD_RULES.map((rule) => (
-                                            <li key={rule} className="flex items-center gap-2">
-                                                <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-300" />
-                                                {rule}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                            </div>
-
-                            <form onSubmit={onSubmit} className="space-y-5">
-                                {isRegister && (
-                                    <div className="space-y-1.5">
-                                        <label htmlFor="auth-full-name" className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/65">Full name</label>
-                                        <Input
-                                            id="auth-full-name"
-                                            value={form.fullName}
-                                            onChange={(event) => updateField("fullName", event.target.value)}
-                                            placeholder="Avery Stone"
-                                            autoComplete="name"
-                                            className="h-12 rounded-xl border-primary/20 bg-[#091719] px-4 text-sm font-medium"
-                                        />
-                                    </div>
-                                )}
+                        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+                            {isRegister && (
                                 <div className="space-y-1.5">
-                                    <label htmlFor="auth-email" className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/65">Email address</label>
+                                    <label
+                                        htmlFor="auth-full-name"
+                                        className="text-xs font-semibold text-ink"
+                                    >
+                                        Full name
+                                    </label>
                                     <Input
-                                        id="auth-email"
-                                        value={form.email}
-                                        onChange={(event) => updateField("email", event.target.value)}
-                                        placeholder="operator@pixelqueue.ai"
-                                        autoComplete="email"
-                                        className="h-12 rounded-xl border-primary/20 bg-[#091719] px-4 text-sm font-medium"
+                                        id="auth-full-name"
+                                        value={form.fullName}
+                                        onChange={(event) =>
+                                            updateField("fullName", event.target.value)
+                                        }
+                                        placeholder="Your full name"
+                                        autoComplete="name"
+                                        className="h-11"
                                     />
                                 </div>
-                                <div className="space-y-1.5">
-                                    <label htmlFor="auth-password" className="text-[10px] font-mono uppercase tracking-[0.32em] text-primary/65">Password</label>
+                            )}
+                            <div className="space-y-1.5">
+                                <label
+                                    htmlFor="auth-email"
+                                    className="text-xs font-semibold text-ink"
+                                >
+                                    Email address
+                                </label>
+                                <Input
+                                    id="auth-email"
+                                    type="email"
+                                    value={form.email}
+                                    onChange={(event) => updateField("email", event.target.value)}
+                                    placeholder="mail@example.com"
+                                    autoComplete="email"
+                                    className="h-11"
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                    <label
+                                        htmlFor="auth-password"
+                                        className="text-xs font-semibold text-ink"
+                                    >
+                                        Password
+                                    </label>
+                                    {!isRegister && (
+                                        <span className="text-xs text-secondary">
+                                            Forgot password?
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="relative">
                                     <Input
                                         id="auth-password"
-                                        type="password"
+                                        type={showPassword ? "text" : "password"}
                                         value={form.password}
-                                        onChange={(event) => updateField("password", event.target.value)}
-                                        placeholder="Enter your password"
-                                        autoComplete={isRegister ? "new-password" : "current-password"}
-                                        className="h-12 rounded-xl border-primary/20 bg-[#091719] px-4 text-sm font-medium"
+                                        onChange={(event) =>
+                                            updateField("password", event.target.value)
+                                        }
+                                        placeholder="Password"
+                                        autoComplete={
+                                            isRegister ? "new-password" : "current-password"
+                                        }
+                                        className="h-11 pr-11"
                                     />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPassword((value) => !value)}
+                                        className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-quiet hover:bg-muted hover:text-secondary"
+                                        aria-label={
+                                            showPassword ? "Hide password" : "Show password"
+                                        }
+                                    >
+                                        <span
+                                            className="material-symbols-outlined text-[19px]"
+                                            aria-hidden="true"
+                                        >
+                                            {showPassword ? "visibility_off" : "visibility"}
+                                        </span>
+                                    </button>
                                 </div>
-
-                                {error && (
-                                    <div className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3">
-                                        <p className="text-sm font-medium text-red-300">{error}</p>
-                                    </div>
-                                )}
-
-                                <Button
-                                    disabled={loading}
-                                    variant="default"
-                                    type="submit"
-                                    className="h-12 rounded-xl text-[11px] font-mono uppercase tracking-[0.3em]"
-                                >
-                                    {loading ? "Synchronizing..." : actionLabel}
-                                </Button>
-                                <Button
-                                    type="button"
-                                    disabled={loading}
-                                    variant="outline"
-                                    className="h-12 w-full rounded-xl border border-primary/20 bg-white/5 text-[11px] font-mono uppercase tracking-[0.3em] text-slate-100 hover:bg-white/10"
-                                    onClick={() => {
-                                        setLoading(true);
-                                        window.location.href = `${API_URL}/api/v1/auth/google/start`;
-                                    }}
-                                >
-                                    Continue with Google
-                                </Button>
-                            </form>
-
-                            <div className="mt-8 border-t border-primary/10 pt-6 text-sm text-slate-400">
-                                <span>{switchLabel} </span>
-                                <Link to={switchHref} className="font-bold text-primary hover:text-primary/80">
-                                    {switchCta}
-                                </Link>
                             </div>
+                            {error && (
+                                <div
+                                    className="rounded-lg border border-danger-light bg-danger-light px-4 py-3 text-sm text-danger"
+                                    role="alert"
+                                >
+                                    {error}
+                                </div>
+                            )}
+                            <Button loading={loading} type="submit" className="h-11 w-full">
+                                {isRegister ? "Create account" : "Sign in"}
+                            </Button>
+                        </form>
+
+                        <div className="my-5 flex items-center gap-3 text-xs text-secondary before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+                            or
                         </div>
-                    </section>
-                </div>
+                        <Button
+                            type="button"
+                            disabled={loading}
+                            variant="outline"
+                            className="h-11 w-full"
+                            onClick={startGoogleOAuth}
+                        >
+                            <span
+                                className="font-display text-base font-bold text-[#4285F4]"
+                                aria-hidden="true"
+                            >
+                                G
+                            </span>
+                            Continue with Google
+                        </Button>
+                        <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-xs text-secondary">
+                            <span
+                                className="material-symbols-outlined text-[15px]"
+                                aria-hidden="true"
+                            >
+                                lock
+                            </span>
+                            Secure HTTP-only session cookies
+                        </p>
+                    </div>
+                </section>
+                <section className="login-brief hidden min-w-0 flex-col justify-between p-10 lg:flex xl:p-14">
+                    <div className="login-brief-copy">
+                        <div className="flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#A78BFA]">
+                            <span>PixelQueue / 01</span>
+                            <span>Annotation desk</span>
+                        </div>
+                        <p className="mt-20 font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-[#C7D2FE]">
+                            Built for close inspection
+                        </p>
+                        <h2 className="login-brief-title mt-5 max-w-xl font-display text-4xl font-semibold leading-[1.08] tracking-[-0.055em] text-white xl:text-5xl">
+                            Turn visual detail into <span>reliable training data.</span>
+                        </h2>
+                        <p className="mt-6 max-w-lg text-base leading-7 text-white/70">
+                            A focused workspace for drawing, reviewing, and exporting the geometry
+                            your vision workflows depend on.
+                        </p>
+                    </div>
+                    <div className="login-brief-steps relative z-10 grid grid-cols-3 text-white">
+                        {["Draw", "Review", "Export"].map((step, index) => (
+                            <div key={step} className="login-brief-step px-4 py-4 first:pl-0">
+                                <span className="block font-mono text-[10px] tracking-[0.12em] text-[#A78BFA]">
+                                    0{index + 1}
+                                </span>
+                                <span className="mt-2 block text-sm font-medium">{step}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <WorkspaceIllustration />
+                </section>
             </div>
         </main>
     );

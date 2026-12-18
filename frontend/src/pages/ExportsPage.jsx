@@ -1,100 +1,202 @@
-import { useParams, Link } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useExportsList } from "../hooks/useExportsList";
 import { ExportCard } from "../components/ExportCard";
+import { EmptyState } from "../components/EmptyState";
+import { PageHeader } from "../components/PageHeader";
+import { Card } from "../components/ui/Card";
+import { Skeleton } from "../components/ui/Skeleton";
 import { Button } from "../components/ui/Button";
+import { Badge } from "../components/ui/Badge";
+import { useAuthStore } from "../store/authStore";
+import { canCreateExport, resolveProjectRole } from "../utils/projectRole";
+
+const FORMATS = [
+    {
+        format: "coco",
+        name: "COCO JSON",
+        description: "Bounding boxes and polygon segmentations for computer vision workflows.",
+        icon: "data_object",
+        tone: "bg-primary-subtle text-primary",
+    },
+    {
+        format: "yolo",
+        name: "YOLO TXT",
+        description: "Normalized labels and a dataset.yaml file ready for YOLO training.",
+        icon: "description",
+        tone: "bg-success-light text-success",
+    },
+];
+
+function ExportSkeleton() {
+    return (
+        <div className="space-y-6 px-5 py-8 sm:px-6 lg:px-8">
+            <Skeleton className="h-16 w-2/3" />
+            <div className="grid gap-4 md:grid-cols-2">
+                <Skeleton className="h-48" />
+                <Skeleton className="h-48" />
+            </div>
+            <Skeleton className="h-56" />
+        </div>
+    );
+}
 
 export function ExportsPage() {
     const { projectId = "" } = useParams();
-    const { jobs, status, busy, completedCount, failedCount, activeCount, load, trigger } = useExportsList(projectId);
+    const me = useAuthStore((state) => state.me);
+    const role = resolveProjectRole(me, projectId);
+    const canExport = canCreateExport(role);
+    const { jobs, status, busy, loading, completedCount, failedCount, activeCount, load, trigger } =
+        useExportsList(projectId);
+    if (loading && jobs.length === 0) return <ExportSkeleton />;
 
     return (
-        <div className="flex flex-col gap-6">
-            <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                <div>
-                    <div className="flex items-center gap-2 mb-2 text-primary">
-                        <Link to="/projects" className="text-primary/50 hover:text-primary transition-colors duration-150 mr-2 flex items-center">
-                            <span className="material-symbols-outlined text-[20px]">arrow_back</span>
-                        </Link>
-                        <span className="material-symbols-outlined text-[20px]">cloud</span>
-                        <span className="text-[11px] font-mono uppercase tracking-widest font-bold">Delivery Channel</span>
-                    </div>
-                    <h1 className="text-2xl font-bold tracking-tight text-slate-100 mb-1 font-display">Dataset Exporter</h1>
-                    <div className="flex items-center gap-3 mt-2 bg-primary/5 border border-primary/20 rounded px-3 py-1 w-fit">
-                        <span className="flex h-2 w-2 relative">
-                            <span className={`relative inline-flex rounded-full h-2 w-2 ${busy ? "bg-primary animate-pulse" : "bg-primary/30"}`}></span>
-                        </span>
-                        <span className="text-xs font-mono text-primary font-bold tracking-wider">{status}</span>
-                    </div>
+        <div className="h-full overflow-y-auto">
+            <div className="mx-auto w-full max-w-[1000px] space-y-7 px-5 py-8 sm:px-6 lg:px-8 lg:py-10">
+                <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-gradient-to-br from-primary-subtle/70 via-surface to-accent-subtle/40 p-6 shadow-xs backdrop-blur-md sm:p-8">
+                    <PageHeader
+                        eyebrow="Dataset Packaging"
+                        title="Exports"
+                        description="Package approved annotations from the current image revisions into a training dataset."
+                        actions={
+                            <Button
+                                variant="outline"
+                                onClick={load}
+                                loading={busy}
+                                size="sm"
+                                className="rounded-full"
+                            >
+                                <span
+                                    className="material-symbols-outlined text-[18px]"
+                                    aria-hidden="true"
+                                >
+                                    refresh
+                                </span>
+                                Refresh
+                            </Button>
+                        }
+                    />
                 </div>
-            </header>
-
-            <div className="flex flex-col lg:flex-row gap-8 items-start">
-                {/* Left Column */}
-                <div className="w-full lg:w-80 flex-shrink-0 space-y-6">
-                    <div className="p-4 rounded-lg border border-primary/20 bg-background-dark/80">
-                        <h2 className="text-[11px] uppercase tracking-widest text-primary font-mono font-bold mb-4 flex items-center gap-2">
-                            <span className="material-symbols-outlined text-[16px]">bolt</span> Export Telemetry
-                        </h2>
-                        <div className="space-y-3">
-                            <div className="p-3 bg-background-dark border border-primary/20 flex justify-between items-center rounded">
-                                <span className="text-[10px] font-mono uppercase tracking-wider text-primary/70 flex items-center gap-2 font-bold">
-                                    <span className="material-symbols-outlined text-[16px] text-[#10B981]">check_circle</span> Completed
-                                </span>
-                                <strong className="text-lg font-mono text-slate-100">{completedCount}</strong>
+                {!canExport && (
+                    <div
+                        role="status"
+                        className="rounded-xl border border-line bg-muted/80 px-4 py-3 text-sm text-secondary shadow-xs backdrop-blur-xs"
+                    >
+                        You have annotator access. You can view and download completed exports, but
+                        creating new exports requires a reviewer or admin role.
+                    </div>
+                )}
+                {status && (
+                    <div
+                        role="status"
+                        className="rounded-xl border border-primary/20 bg-primary-subtle px-4 py-3 text-sm text-secondary shadow-xs backdrop-blur-xs"
+                    >
+                        {status}
+                    </div>
+                )}
+                <div className="grid gap-4 md:grid-cols-2">
+                    {FORMATS.map(({ format, name, description, icon, tone }) => (
+                        <Card
+                            key={format}
+                            className="group flex flex-col justify-between rounded-2xl p-5 transition-all duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg"
+                        >
+                            <div>
+                                <div className="flex items-center justify-between gap-3">
+                                    <span
+                                        className={`flex h-11 w-11 items-center justify-center rounded-xl ${tone}`}
+                                    >
+                                        <span
+                                            className="material-symbols-outlined text-[23px]"
+                                            aria-hidden="true"
+                                        >
+                                            {icon}
+                                        </span>
+                                    </span>
+                                    <Badge
+                                        variant="outline"
+                                        className="rounded-full font-mono uppercase text-[10px]"
+                                    >
+                                        {format}
+                                    </Badge>
+                                </div>
+                                <h2 className="mt-5 font-display text-lg font-semibold text-ink">
+                                    {name}
+                                </h2>
+                                <p className="mt-2 max-w-md text-sm leading-6 text-secondary">
+                                    {description}
+                                </p>
                             </div>
-                            <div className="p-3 bg-background-dark border border-primary/20 flex justify-between items-center rounded">
-                                <span className="text-[10px] font-mono uppercase tracking-wider text-primary/70 flex items-center gap-2 font-bold">
-                                    <span className="material-symbols-outlined text-[16px] text-[#F59E0B]">schedule</span> Active/Queued
+                            <Button
+                                disabled={busy || !canExport}
+                                onClick={() => trigger(format)}
+                                variant="outline"
+                                className="mt-6 w-full justify-between"
+                                title={
+                                    !canExport
+                                        ? "Export creation requires reviewer or admin role"
+                                        : undefined
+                                }
+                            >
+                                {canExport ? "Create Export" : "Reviewer Role Required"}
+                                <span
+                                    className="material-symbols-outlined text-[18px]"
+                                    aria-hidden="true"
+                                >
+                                    archive
                                 </span>
-                                <strong className="text-lg font-mono text-slate-100">{activeCount}</strong>
-                            </div>
-                            <div className="p-3 bg-background-dark border border-primary/20 flex justify-between items-center rounded">
-                                <span className="text-[10px] font-mono uppercase tracking-wider text-primary/70 flex items-center gap-2 font-bold">
-                                    <span className="material-symbols-outlined text-[16px] text-red-500">error</span> Failed
-                                </span>
-                                <strong className="text-lg font-mono text-slate-100">{failedCount}</strong>
-                            </div>
+                            </Button>
+                        </Card>
+                    ))}
+                </div>
+                <p className="flex items-center gap-2 text-xs text-secondary">
+                    <span
+                        className="material-symbols-outlined text-[16px] text-primary"
+                        aria-hidden="true"
+                    >
+                        verified
+                    </span>
+                    Only approved annotations from the current revision of each image are included.
+                </p>
+                <section>
+                    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                            <h2 className="font-display text-xl font-semibold text-ink">
+                                Export History
+                            </h2>
+                            <p className="mt-1 text-xs text-secondary">
+                                Your most recent dataset packages
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-secondary">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span
+                                    className={`h-2 w-2 rounded-full ${activeCount ? "bg-warning" : "bg-quiet"}`}
+                                />
+                                {activeCount} active
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="h-2 w-2 rounded-full bg-success" />
+                                {completedCount} completed
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="h-2 w-2 rounded-full bg-danger" />
+                                {failedCount} failed
+                            </span>
                         </div>
                     </div>
-
-                    <div className="p-5 rounded-lg border border-primary/20 bg-background-dark/80">
-                        <h2 className="text-sm font-bold text-primary/70 font-mono uppercase tracking-wider mb-2">Trigger Pipeline</h2>
-                        <p className="text-xs text-slate-400 mb-5 border-b border-primary/20 pb-5">Package approved annotations into consumable datasets.</p>
+                    {jobs.length === 0 ? (
+                        <EmptyState
+                            icon="archive"
+                            title="No exports yet"
+                            description="Create a COCO or YOLO export when your approved annotations are ready."
+                        />
+                    ) : (
                         <div className="space-y-3">
-                            <Button disabled={busy} onClick={() => trigger("coco")} variant="outline" className="w-full justify-start h-10 text-[10px] font-mono tracking-widest uppercase font-bold text-primary border-primary/30 hover:bg-primary/10 gap-3">
-                                <span className="material-symbols-outlined text-[16px] opacity-70">view_in_ar</span> Generate COCO Format
-                            </Button>
-                            <Button disabled={busy} onClick={() => trigger("yolo")} variant="outline" className="w-full justify-start h-10 text-[10px] font-mono tracking-widest uppercase font-bold text-primary border-primary/30 hover:bg-primary/10 gap-3">
-                                <span className="material-symbols-outlined text-[16px] opacity-70">view_in_ar</span> Generate YOLO Format
-                            </Button>
+                            {jobs.map((job) => (
+                                <ExportCard key={job.id} job={job} />
+                            ))}
                         </div>
-                    </div>
-                </div>
-
-                {/* Right Column: Export Stream */}
-                <div className="flex-1 flex flex-col min-h-[500px]">
-                    <div className="flex justify-between items-center pb-4 border-b border-primary/20 mb-6">
-                        <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2 font-display">
-                            <span className="material-symbols-outlined text-primary text-[24px]">download</span> Pipeline Artifacts
-                        </h2>
-                        <Button variant="outline" onClick={load} disabled={busy} size="sm" className="text-[10px] uppercase tracking-widest font-mono font-bold text-primary border-primary/30 hover:bg-primary/10 flex items-center gap-2 h-8">
-                            <span className={`material-symbols-outlined text-[16px] ${busy ? "animate-spin" : ""}`}>sync</span> Sync Status
-                        </Button>
-                    </div>
-
-                    <div className="grid gap-4 w-full">
-                        {jobs.map((job) => (
-                            <ExportCard key={job.id} job={job} />
-                        ))}
-                        {jobs.length === 0 && (
-                            <div className="flex flex-col items-center justify-center py-20 border border-dashed border-primary/30 rounded-lg bg-primary/5">
-                                <span className="material-symbols-outlined text-[48px] text-primary/30 mb-4">view_in_ar</span>
-                                <h3 className="text-base font-bold text-slate-100 mb-1 font-mono uppercase tracking-widest">No Artifacts Generated</h3>
-                                <p className="text-slate-400 text-center max-w-sm text-sm">Trigger an export from the pipeline controls.</p>
-                            </div>
-                        )}
-                    </div>
-                </div>
+                    )}
+                </section>
             </div>
         </div>
     );

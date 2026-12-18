@@ -1,69 +1,83 @@
-import io
-from datetime import timedelta
+"""Compatibility facade over the storage port.
 
-from minio import Minio
+New code must import from ``app.storage``; these module-level functions
+keep every existing call site working unchanged during the migration
+(WP3). Removal point is recorded in the plan's WP13. The facade binds
+the enabled backend lazily so importing this module never constructs
+SDK clients (worker and API share the import graph).
+"""
 
-from app.core.config import get_settings
+from __future__ import annotations
 
+from typing import BinaryIO
 
-settings = get_settings()
-
-
-def _build_minio_client(endpoint: str) -> Minio:
-    return Minio(
-        endpoint=endpoint,
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        secure=settings.minio_secure,
-        region=settings.minio_region,
-    )
-
-minio_client = _build_minio_client(settings.minio_endpoint)
-_public_endpoint = (settings.minio_public_endpoint or "").strip()
-presign_client = _build_minio_client(_public_endpoint) if _public_endpoint else minio_client
+from app.storage.port import StorageStat, read_bytes
+from app.storage.registry import get_storage_backend
 
 
 def ensure_bucket() -> None:
-    found = minio_client.bucket_exists(settings.minio_bucket)
-    if not found:
-        minio_client.make_bucket(settings.minio_bucket)
+    get_storage_backend().ensure_ready()
 
 
-def presign_put(object_key: str, _content_type: str) -> str:
-    return presign_client.presigned_put_object(
-        settings.minio_bucket,
-        object_key,
-        expires=timedelta(seconds=settings.minio_presign_expiry_seconds),
-    )
+def presign_put(object_key: str, content_type: str) -> str:
+    settings_expiry = _presign_expiry()
+    return get_storage_backend().create_upload_target(
+        object_key=object_key,
+        content_type=content_type,
+        expires_in=settings_expiry,
+    ).url
 
 
 def presign_get(object_key: str) -> str:
-    return presign_client.presigned_get_object(
-        settings.minio_bucket,
-        object_key,
-        expires=timedelta(seconds=settings.minio_presign_expiry_seconds),
-    )
+    return get_storage_backend().create_download_target(
+        object_key=object_key,
+        expires_in=_presign_expiry(),
+    ).url
 
 
-def stat_object(object_key: str):
-    return minio_client.stat_object(settings.minio_bucket, object_key)
+def stat_object(object_key: str) -> StorageStat:
+    return get_storage_backend().stat(object_key)
 
 
 def get_object_bytes(object_key: str) -> bytes:
-    response = minio_client.get_object(settings.minio_bucket, object_key)
+    return read_bytes(get_storage_backend(), object_key)
+
+
+def download_to_file(object_key: str, file_path: str) -> None:
+    """Stream an object to a local file without holding it in memory."""
+    backend = get_storage_backend()
+    stream = backend.open_read(object_key)
     try:
-        return response.read()
+        with open(file_path, "wb") as fh:
+            while True:
+                chunk = stream.read(32 * 1024)
+                if not chunk:
+                    break
+                fh.write(chunk)
     finally:
-        response.close()
-        response.release_conn()
+        stream.close()
 
 
 def put_bytes(object_key: str, payload: bytes, content_type: str = "application/octet-stream") -> None:
-    data = io.BytesIO(payload)
-    minio_client.put_object(
-        settings.minio_bucket,
-        object_key,
-        data,
-        length=len(payload),
-        content_type=content_type,
-    )
+    import io
+
+    backend = get_storage_backend()
+    backend.put_stream(object_key, io.BytesIO(payload), content_type=content_type, length=len(payload))
+
+
+def put_file(object_key: str, file_path: str, content_type: str = "application/octet-stream") -> None:
+    get_storage_backend().put_file(object_key, file_path, content_type=content_type)
+
+
+def open_read(object_key: str) -> BinaryIO:
+    return get_storage_backend().open_read(object_key)
+
+
+def put_stream(object_key: str, stream: BinaryIO, *, content_type: str, length: int | None = None) -> None:
+    get_storage_backend().put_stream(object_key, stream, content_type=content_type, length=length)
+
+
+def _presign_expiry() -> int:
+    from app.core.config import get_settings
+
+    return get_settings().minio_presign_expiry_seconds

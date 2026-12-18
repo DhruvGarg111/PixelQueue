@@ -53,11 +53,13 @@ def wait_for_export(project_id: str, token: str) -> dict[str, Any]:
         time.sleep(2)
 
 
-def wait_for_auto_label(image_id: str, token: str, expected_min_annotations: int) -> dict[str, Any]:
+def wait_for_auto_label(image_id: str, token: str, base_revision: int, expected_min_annotations: int = 1) -> dict[str, Any]:
     started = time.time()
     while True:
         bundle = api("GET", f"/api/v1/images/{image_id}/annotations", token=token)
-        if len(bundle.get("annotations", [])) >= expected_min_annotations:
+        annotations = bundle.get("annotations", [])
+        has_auto_result = any(annotation.get("source") == "auto" for annotation in annotations)
+        if bundle.get("revision", 0) > base_revision and len(annotations) >= expected_min_annotations and has_auto_result:
             return bundle
         if time.time() - started > TIMEOUT_SECONDS:
             raise TimeoutError("Timed out waiting for auto-label results")
@@ -138,19 +140,23 @@ def main() -> None:
             },
         ],
     }
-    api("PUT", f"/api/v1/images/{image_id}/annotations", token=annotator_token, payload=save_payload)
+    manual_bundle = api("PUT", f"/api/v1/images/{image_id}/annotations", token=annotator_token, payload=save_payload)
 
     api("POST", f"/api/v1/images/{image_id}/auto-label", token=annotator_token)
-    bundle = wait_for_auto_label(image_id, annotator_token, expected_min_annotations=2)
+    bundle = wait_for_auto_label(image_id, annotator_token, base_revision=manual_bundle["revision"])
     assert bundle["annotations"], "Expected annotations after auto-label"
 
-    for annotation in bundle["annotations"]:
-        api(
-            "POST",
-            f"/api/v1/annotations/{annotation['id']}/review",
-            token=reviewer_token,
-            payload={"action": "approve", "comment": "looks good"},
-        )
+    api(
+        "POST",
+        "/api/v1/annotations/bulk-review",
+        token=reviewer_token,
+        payload={
+            "items": [
+                {"annotation_id": annotation["id"], "action": "approve", "comment": "looks good"}
+                for annotation in bundle["annotations"]
+            ]
+        },
+    )
 
     api("POST", f"/api/v1/projects/{project_id}/exports", token=reviewer_token, payload={"format": "coco"})
     export_job = wait_for_export(project_id, reviewer_token)

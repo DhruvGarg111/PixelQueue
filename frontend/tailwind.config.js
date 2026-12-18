@@ -1,42 +1,65 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-    content: [
-        "./index.html",
-        "./src/**/*.{js,ts,jsx,tsx}",
-    ],
-    darkMode: "class",
+    content: ["./index.html", "./src/**/*.{js,jsx}"],
     theme: {
         extend: {
             fontFamily: {
-                sans: ['"Inter"', 'sans-serif'],
-                display: ['"Space Grotesk"', '"Inter"', 'sans-serif'],
-                mono: ['"JetBrains Mono"', 'monospace'],
+                sans: ['"Inter"', '"Instrument Sans"', "sans-serif"],
+                display: ['"Sora"', '"Inter"', '"Instrument Sans"', "sans-serif"],
+                mono: ['"DM Mono"', "monospace"],
             },
             colors: {
-                // New Stitch theme colors
-                "primary": "#0ddff2",
-                "background-light": "#f5f8f8",
-                "background-dark": "#102122",
+                page: "#FAFAFA",
+                surface: "#FFFFFF",
+                muted: "#F1F5F9",
+                hover: "#F8FAFC",
+                primary: "#6366F1",
+                "primary-hover": "#4F46E5",
+                "primary-light": "#E0E7FF",
+                "primary-subtle": "#EEF2FF",
+                secondary: "#475569",
+                accent: "#FB7185",
+                "accent-hover": "#F43F5E",
+                "accent-light": "#FFE4E6",
+                "accent-subtle": "#FFF1F2",
+                violet: "#8B5CF6",
+                "violet-light": "#EDE9FE",
+                success: "#10B981",
+                "success-light": "#D1FAE5",
+                warning: "#F59E0B",
+                "warning-light": "#FEF3C7",
+                danger: "#EF4444",
+                "danger-light": "#FEE2E2",
+                ink: "#0F172A",
+                quiet: "#94A3B8",
+                line: "#E2E8F0",
+                "line-hover": "#CBD5E1",
+            },
+            spacing: { 13: "3.25rem" },
+            borderRadius: {
+                sm: "0.375rem",
+                DEFAULT: "0.5rem",
+                md: "0.625rem",
+                lg: "0.75rem",
+                xl: "1rem",
+                "2xl": "1.25rem",
+                "3xl": "1.5rem",
             },
             boxShadow: {
-                'card': 'none',
-                'floating': 'none',
-                'button': 'none',
-                'input': 'none',
-                'glow': 'none',
-                'sm': 'none'
+                xs: "0 1px 2px rgba(15, 23, 42, 0.04)",
+                sm: "0 2px 6px -1px rgba(15, 23, 42, 0.06), 0 1px 3px -1px rgba(15, 23, 42, 0.04)",
+                md: "0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 4px 8px -4px rgba(15, 23, 42, 0.03)",
+                lg: "0 20px 40px -8px rgba(15, 23, 42, 0.10), 0 8px 16px -6px rgba(15, 23, 42, 0.05)",
+                glass: "0 8px 32px 0 rgba(99, 102, 241, 0.08)",
+                focus: "0 0 0 3px rgba(99, 102, 241, 0.25)",
+                glow: "0 0 24px -2px rgba(99, 102, 241, 0.35)",
             },
-            borderRadius: {
-                'xl': '8px',
-                '2xl': '8px',
-                '3xl': '8px',
-                'lg': '8px',
-                'md': '8px',
-                'sm': '4px',
-                "DEFAULT": "0.25rem",
-                "full": "9999px"
-            }
+            backgroundImage: {
+                "prism-mesh":
+                    "linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(167, 139, 250, 0.06) 50%, rgba(251, 113, 133, 0.08) 100%)",
+                "prism-gradient": "linear-gradient(135deg, #6366F1 0%, #8B5CF6 50%, #FB7185 100%)",
+            },
         },
     },
     plugins: [],
-}
+};

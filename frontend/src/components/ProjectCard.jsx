@@ -2,97 +2,183 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { canSeeAnnotate, canSeeReview } from "../utils/projectRole";
 import { ProjectTeamPanel } from "./ProjectTeamPanel";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "./ui/DropdownMenu";
+import { Avatar } from "./ui/Avatar";
+import { Badge } from "./ui/Badge";
+import { Button } from "./ui/Button";
+import { Tooltip } from "./ui/Tooltip";
 
-// ⚡ Bolt Optimization: Added React.memo to prevent unnecessary re-renders of the ProjectCard component when parent state changes.
-export const ProjectCard = React.memo(function ProjectCard({ project, me, onDelete }) {
+export const ProjectCard = React.memo(function ProjectCard({ project, me, onDeleteRequest }) {
     const effectiveRole = me?.global_role === "admin" ? "admin" : project.my_role;
     const canManageTeam = effectiveRole === "admin";
     const [teamOpen, setTeamOpen] = useState(false);
 
     return (
-        <div className="h-full flex flex-col transition-colors duration-150 rounded-lg bg-primary/5 border border-primary/10 hover:border-primary/40 group overflow-hidden">
-            <div className="p-4 border-b border-primary/10 flex justify-between items-start bg-primary/5">
-                <div className="flex gap-3">
-                    <div className="w-8 h-8 rounded bg-background-dark border border-primary/20 flex items-center justify-center flex-shrink-0 text-primary">
-                        <span className="material-symbols-outlined text-[18px]">folder_open</span>
-                    </div>
-                    <div>
-                        <h3 className="text-base font-bold text-slate-100 font-display flex items-center gap-2 group-hover:text-primary transition-colors">
+        <article className="project-card group relative flex min-h-[268px] flex-col overflow-hidden rounded-2xl border border-line bg-surface/90 backdrop-blur-md transition-all duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg">
+            <div className="flex flex-1 flex-col p-5">
+                <div className="project-card-meta" aria-hidden="true">
+                    <span>Project</span>
+                    <span>{String(project.id).slice(0, 8)}</span>
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                        <Link
+                            to={`/projects/${project.id}`}
+                            className="project-card-title block truncate font-display text-lg font-semibold text-ink hover:text-primary"
+                        >
                             {project.name}
-                        </h3>
-                        <div className="font-mono text-[10px] text-primary/70 flex items-center gap-1.5 mt-0.5 font-bold tracking-widest uppercase">
-                            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
-                            NODE_{project.id.slice(0, 8)}
+                        </Link>
+                        <p className="mt-2 line-clamp-2 text-sm leading-5 text-secondary">
+                            {project.description || "No description yet."}
+                        </p>
+                    </div>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-quiet hover:bg-muted hover:text-ink"
+                                aria-label={`Project options for ${project.name}`}
+                            >
+                                <span
+                                    className="material-symbols-outlined text-[20px]"
+                                    aria-hidden="true"
+                                >
+                                    more_horiz
+                                </span>
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent>
+                            <DropdownMenuItem asChild>
+                                <Link to={`/projects/${project.id}/exports`}>
+                                    <span
+                                        className="material-symbols-outlined text-[18px]"
+                                        aria-hidden="true"
+                                    >
+                                        download
+                                    </span>
+                                    Exports
+                                </Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => setTeamOpen(true)}>
+                                <span
+                                    className="material-symbols-outlined text-[18px]"
+                                    aria-hidden="true"
+                                >
+                                    group
+                                </span>
+                                Team
+                            </DropdownMenuItem>
+                            {canManageTeam && (
+                                <DropdownMenuItem
+                                    onSelect={() => onDeleteRequest(project)}
+                                    className="text-danger data-[highlighted]:bg-danger-light data-[highlighted]:text-danger"
+                                >
+                                    <span
+                                        className="material-symbols-outlined text-[18px]"
+                                        aria-hidden="true"
+                                    >
+                                        delete
+                                    </span>
+                                    Delete project
+                                </DropdownMenuItem>
+                            )}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
+
+                <div className="mt-auto flex items-end justify-between gap-3 pt-7">
+                    <div>
+                        <div className="flex -space-x-2">
+                            <Avatar
+                                name={me?.full_name || me?.email || "You"}
+                                className="ring-2 ring-surface"
+                            />
                         </div>
+                        <Badge variant="secondary" className="mt-2 capitalize">
+                            {effectiveRole || "member"}
+                        </Badge>
+                    </div>
+                    <div className="flex items-center gap-1">
+                        {canSeeAnnotate(effectiveRole) && (
+                            <Tooltip label="Annotate" side="bottom">
+                                <Link
+                                    to={`/projects/${project.id}/annotate`}
+                                    aria-label={`Annotate ${project.name}`}
+                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-secondary hover:bg-primary-subtle hover:text-primary"
+                                >
+                                    <span
+                                        className="material-symbols-outlined text-[19px]"
+                                        aria-hidden="true"
+                                    >
+                                        ink_selection
+                                    </span>
+                                </Link>
+                            </Tooltip>
+                        )}
+                        {canSeeReview(effectiveRole) && (
+                            <Tooltip label="Review" side="bottom">
+                                <Link
+                                    to={`/projects/${project.id}/review`}
+                                    aria-label={`Review ${project.name}`}
+                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-secondary hover:bg-primary-subtle hover:text-primary"
+                                >
+                                    <span
+                                        className="material-symbols-outlined text-[19px]"
+                                        aria-hidden="true"
+                                    >
+                                        fact_check
+                                    </span>
+                                </Link>
+                            </Tooltip>
+                        )}
+                        <Button asChild variant="outline" size="sm" className="ml-1">
+                            <Link to={`/projects/${project.id}`}>Open</Link>
+                        </Button>
                     </div>
                 </div>
-                <div className="px-2 py-1 rounded bg-background-dark border border-primary/20 font-mono text-[10px] text-primary font-bold uppercase tracking-wider">
-                    {effectiveRole}
-                </div>
             </div>
 
-            <div className="p-4 flex-1 flex flex-col">
-                <p className="text-sm text-slate-400 mb-4 flex-1 line-clamp-2 leading-relaxed">
-                    {project.description || "No project parameters provided."}
-                </p>
-
-                <div className="flex items-center gap-2 mt-auto">
-                    {canSeeAnnotate(effectiveRole) && (
-                        <Link
-                            to={`/projects/${project.id}/annotate`}
-                            className="flex flex-1 items-center justify-center gap-2 rounded h-9 px-4 bg-primary text-background-dark text-xs font-bold uppercase tracking-wider transition-colors hover:bg-primary/80"
-                        >
-                            <span className="material-symbols-outlined text-[16px]">crop_free</span> Annotate
-                        </Link>
-                    )}
-                    {canSeeReview(effectiveRole) && (
-                        <Link
-                            to={`/projects/${project.id}/review`}
-                            className="flex flex-1 items-center justify-center gap-2 rounded h-9 px-4 bg-background-dark border border-primary/30 text-primary text-xs font-bold uppercase tracking-wider transition-colors hover:bg-primary/10"
-                        >
-                            <span className="material-symbols-outlined text-[16px]">checklist</span> Review
-                        </Link>
-                    )}
-                </div>
-            </div>
-
-            <div className="px-4 py-3 border-t border-primary/10 flex items-center justify-between gap-3 bg-background-dark/30">
-                <Link to={`/projects/${project.id}/exports`} className="flex items-center gap-2 text-xs text-slate-400 font-bold uppercase tracking-wider hover:text-primary transition-colors">
-                    <span className="material-symbols-outlined text-[16px]">download</span> Exports Pipeline <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                </Link>
-                <div className="flex items-center gap-2">
+            {teamOpen && (
+                <div className="fixed inset-0 z-50 flex justify-end">
                     <button
                         type="button"
-                        className={`inline-flex items-center gap-2 rounded h-8 px-3 text-[10px] font-mono uppercase tracking-[0.3em] transition-colors ${
-                            teamOpen
-                                ? "bg-primary/15 text-primary border border-primary/30"
-                                : "bg-background-dark text-slate-300 border border-primary/15 hover:border-primary/40 hover:text-primary"
-                        }`}
-                        aria-expanded={teamOpen}
-                        onClick={(event) => {
-                            event.preventDefault();
-                            setTeamOpen((open) => !open);
-                        }}
-                        title="View project team"
-                    >
-                        <span className="material-symbols-outlined text-[14px]">group</span>
-                        Team
-                    </button>
-                    {canManageTeam && (
-                        <button
-                            type="button"
-                            className="w-8 h-8 rounded flex items-center justify-center text-slate-500 hover:text-red-400 hover:bg-red-400/10 transition-colors"
-                            onClick={(event) => { event.preventDefault(); onDelete(project.id); }}
-                            title="Delete Project"
-                        >
-                            <span className="material-symbols-outlined text-[16px]">delete</span>
-                        </button>
-                    )}
+                        className="absolute inset-0 cursor-default bg-slate-900/40 backdrop-blur-sm"
+                        onClick={() => setTeamOpen(false)}
+                        aria-label="Close team panel"
+                    />
+                    <aside className="relative h-full w-full max-w-md overflow-y-auto border-l border-line bg-surface/95 shadow-2xl backdrop-blur-md">
+                        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+                            <div>
+                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">
+                                    Project team
+                                </p>
+                                <h2 className="mt-1 font-display text-lg font-semibold text-ink">
+                                    {project.name}
+                                </h2>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setTeamOpen(false)}
+                                className="flex h-9 w-9 items-center justify-center rounded-lg text-quiet hover:bg-muted hover:text-ink"
+                                aria-label="Close team panel"
+                            >
+                                <span
+                                    className="material-symbols-outlined text-[20px]"
+                                    aria-hidden="true"
+                                >
+                                    close
+                                </span>
+                            </button>
+                        </div>
+                        <ProjectTeamPanel projectId={project.id} canManage={canManageTeam} />
+                    </aside>
                 </div>
-            </div>
-            {teamOpen && (
-                <ProjectTeamPanel projectId={project.id} canManage={canManageTeam} />
             )}
-        </div>
+        </article>
     );
 });

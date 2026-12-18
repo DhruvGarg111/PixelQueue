@@ -1,6 +1,5 @@
 from fastapi.testclient import TestClient
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from app.main import app
 from app.api.deps import get_db
 from sqlalchemy.orm import Session

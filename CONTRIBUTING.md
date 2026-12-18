@@ -1,124 +1,141 @@
 # Contributing to PixelQueue
 
-Thank you for your interest in contributing to PixelQueue! This document outlines coding standards, branching models, and step-by-step instructions for adding features to the platform.
+Thank you for contributing. PixelQueue is a FastAPI API, a Celery worker with
+in-process ML inference, and a React/Vite frontend. Keep changes focused,
+reviewable, and documented when they alter behavior or operations.
 
----
+## Project structure
 
-## 📂 Project Structure
+~~~
+api/             FastAPI routes, services, models, schemas, and Alembic migrations
+frontend/        React/Vite client, UI components, hooks, and tests
+worker/          Celery entry point, tasks, ML providers, and converters
+tests/           API integration, security, worker, and geometry tests
+docs/            Operational guides, architecture, decisions, and design plan
+pyproject.toml   Single source of truth for Python dependency groups and Ruff
+docker-compose.yml  Local runtime topology
+~~~
 
-Familiarise yourself with the directory layout before modifying code:
+## Before you start
 
-```
-PixelQueue/
-├── api/             # FastAPI backend application
-│   ├── app/         # Source code (models, schemas, routes, services)
-│   └── alembic/     # SQLAlchemy database schema migrations
-├── frontend/        # React + Vite client application
-│   └── src/         # UI components, Zustand stores, canvas stages, hooks
-├── worker/          # Celery backend background worker task suite
-│   ├── tasks/       # Async task executions (auto-label, export)
-│   └── converters/  # Geometry coordinators (YOLO, COCO format conversion)
-├── ml-service/      # Dedicated Python ML model inference container
-│   └── app/         # YOLO segmentation and CV fallback providers
-├── scripts/         # MLOps pipeline scripts (training, data prep, evaluation)
-├── tests/           # Integration, API, and unit test suites
-└── docs/            # Technical documentation and guides
-```
+Follow the [development guide](docs/development.md) or the step-by-step
+[README setup](README.md#run-the-project-with-docker). The normal workflow is:
 
----
+~~~bash
+docker compose up -d --build
+docker compose run --rm api python -m app.cli.seed
+~~~
 
-## 🌿 Branching & Commits
+## Branches and commits
 
-### Git Branch Naming
-Use descriptive prefixes for branch names:
-*   `feat/your-feature-name` — for new features.
-*   `fix/your-fix-name` — for bug fixes.
-*   `chore/maintenance-name` — for documentation, configs, or package updates.
+Use descriptive branch names such as:
 
-### Conventional Commits
-We enforce the [Conventional Commits](https://www.conventionalcommits.org/) specification for commit messages. This allows automated changelog generation.
+- feat/short-feature-name
+- fix/short-bug-name
+- chore/short-maintenance-name
 
-Format: `<type>(<scope>): <description>`
+Use [Conventional Commits](https://www.conventionalcommits.org/), for example:
 
-Examples:
-*   `feat(api): add Google OAuth registration flow`
-*   `fix(canvas): resolve offset vertex rendering on zoom`
-*   `chore(deps): upgrade fastapi to 0.110.0`
+~~~text
+feat(api): add project export filter
+fix(canvas): preserve draft after revision conflict
+chore(docs): document local worker setup
+~~~
 
----
+## Coding standards
 
-## 💻 Coding Standards & Lints
+Python settings live in pyproject.toml. Run:
 
-### Python (`api`, `worker`, `ml-service`, `scripts`)
-We use **Ruff** for linting and code formatting.
-*   **Format Check**: `ruff format --check`
-*   **Lint Check**: `ruff check`
-*   **Configuration**: Settings are declared in the root `/ruff.json`.
+~~~bash
+python -m ruff check api worker tests
+python -m compileall api worker
+~~~
 
-### JavaScript / React (`frontend`)
-*   **Style**: ESLint combined with Prettier code styling rules.
-*   **Format Check**: `npm run lint` inside the `/frontend` directory.
+Frontend settings live in frontend/. Run:
 
----
+~~~bash
+cd frontend
+npm run lint
+npm test
+npm run format:check
+npm run build
+~~~
 
-## ➕ Development Guides
+Use the existing shared UI primitives and utilities before adding new variants.
+Keep page-specific orchestration in pages, reusable visuals in components, API
+calls in src/api/, and asynchronous behavior in hooks or stores.
 
-### 1. Adding a New API Endpoint
+## Adding an API endpoint
 
-Follow this step-by-step workflow when adding a new endpoint to the API:
+1. Confirm the route, response, authorization, and error behavior.
+2. Add or update SQLAlchemy models only when persistence is required.
+3. Create an Alembic migration for schema changes; never rely on a database
+   init-script mount.
+4. Add Pydantic request/response schemas.
+5. Add the route under api/app/api/v1/ and register it in the router.
+6. Enforce authentication and project roles in the backend. UI visibility is
+   only a usability feature, not a security boundary.
+7. Add API tests covering success, authorization, validation, and conflict
+   behavior.
+8. Update the relevant docs and verify /openapi.json.
 
-1.  **Define the DB Model (if needed)**:
-    Add your table schema in `api/app/models/entities.py`.
-2.  **Generate a Migration**:
-    If models were changed, run Alembic:
-    ```bash
-    docker compose exec api alembic revision --autogenerate -m "add_new_table"
-    ```
-3.  **Define Schemas**:
-    Create Pydantic models for validation in `api/app/schemas/`. Define request inputs and serialization outputs.
-4.  **Create Router**:
-    Declare routes using `APIRouter()` in a matching router file within `api/app/api/v1/`. Wire the route dependencies for auth/RBAC (e.g. `Depends(deps.get_current_user)`).
-5.  **Register Router**:
-    Mount the router in the router registry at `api/app/api/v1/router.py`.
-6.  **Write Tests**:
-    Write a smoke/unit test in `tests/api/` targeting the new endpoints.
+## Adding a Celery task
 
----
+1. Add the task under worker/tasks/ and register its import in
+   worker/worker_tasks.py.
+2. Dispatch from the API through create_and_dispatch_job in
+   api/app/services/jobs.py.
+3. Use the database job UUID as the Celery task ID and preserve idempotency.
+4. Classify transient infrastructure errors separately from validation or
+   inference errors; only transient failures should retry.
+5. Publish project-scoped lifecycle events after authoritative state changes.
+6. Add worker execution tests and a live API test when the task has an API
+   trigger.
 
-### 2. Adding a New Celery Task
+## Frontend changes
 
-Follow this workflow when creating a new asynchronous task:
+The current interface is the light Clean Violet design described in
+[docs/frontend-redesign-plan.md](docs/frontend-redesign-plan.md). Preserve:
 
-1.  **Write Task Code**:
-    Create a new Python file or function inside the `worker/tasks/` directory. Use the `@celery_app.task` decorator:
-    ```python
-    from app.services.celery_app import celery_app
-    
-    @celery_app.task(name="worker.tasks.your_task_name")
-    def your_task_name(arg1: str):
-        # Your task logic
-        pass
-    ```
-2.  **Expose in Worker**:
-    Import the task inside `worker/worker_tasks.py` so the Celery worker daemon registers it on boot.
-3.  **Trigger from API**:
-    Import and call the task from your API router using `.delay()` or `.apply_async()`:
-    ```python
-    from worker.worker_tasks import your_task_name
-    
-    your_task_name.delay("argument_value")
-    ```
-4.  **Register Real-Time Notifications (Optional)**:
-    If the frontend needs to know when the task finishes, publish an event inside the task execution block using `publish_project_event(...)` and handle it on the frontend SSE hook.
+- accessible labels, focus states, keyboard operation, and dialog focus
+  restoration;
+- the top navigation and three-zone annotation/review workspace;
+- Sonner feedback for asynchronous user-visible outcomes;
+- revision-conflict behavior that preserves local drafts;
+- responsive layouts for narrow screens.
 
----
+Do not add Framer Motion, a command palette, a dark-mode token system, or a new
+icon library without an explicit design decision.
 
-## 🛡️ Pull Request (PR) Checklist
+## Documentation requirements
 
-Before submitting a Pull Request, ensure your branch passes these validation gates:
+Update documentation when changing:
 
-- [ ] **Lints Pass**: No Ruff errors or ESLint warnings remain unresolved.
-- [ ] **Tests Pass**: Run the test suites (Pytest and Vitest) and verify all checks pass.
-- [ ] **Migrations Verified**: Ensure database migrations execute and roll back without errors.
-- [ ] **Documentation**: If your change adds a new configuration setting, API endpoint, or task, update the corresponding document under `/docs`.
-- [ ] **No Placeholders**: Ensure no debug code, console logs, or mock data files are committed.
+- environment variables, ports, Compose services, or deployment assumptions;
+- API routes, response contracts, authentication, roles, or security behavior;
+- migrations, data ownership, jobs, ML providers, exports, or SSE events;
+- frontend routes, major workflows, or user-visible interaction behavior.
+
+The root README is the entry point. Keep detailed operational and architectural
+material in docs/ and keep the OpenAPI document as the canonical endpoint
+reference.
+
+## Graph and review checks
+
+For changes to shared functions, classes, or methods, run GitNexus impact
+analysis before editing. Treat UNKNOWN as unresolved and confirm callers with
+source search. After implementation, run the GitNexus change analysis before
+committing. The graph is a review aid; tests and direct source review remain
+required, especially when the graph reports truncation or cross-language gaps.
+
+## Pull request checklist
+
+- [ ] Scope and branch are correct; unrelated worktree changes are excluded.
+- [ ] API/worker tests pass, including live-stack tests when applicable.
+- [ ] Frontend tests, lint, formatting, and production build pass when UI code changed.
+- [ ] Ruff and Python compilation pass when Python code changed.
+- [ ] Migrations were reviewed and exercised against a disposable database.
+- [ ] Security, authorization, conflict, and failure paths have tests.
+- [ ] README or relevant docs were updated for behavior/configuration changes.
+- [ ] No secrets, generated datasets, model artifacts, debug code, or mock data
+  were added unintentionally.
