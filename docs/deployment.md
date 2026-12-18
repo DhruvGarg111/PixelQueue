@@ -110,8 +110,11 @@ minimum:
   for presigned upload/download URLs;
 - when running the demo seeder, set `SEED_ADMIN_PASSWORD`,
   `SEED_REVIEWER_PASSWORD`, and `SEED_ANNOTATOR_PASSWORD` to strong unique
-  values and set `ALLOW_PRODUCTION_SEED=true`. The seeder refuses to
-  auto-generate or print credentials in production;
+  values and set `ALLOW_PRODUCTION_SEED=true`. With Compose, export these
+  four variables and pass them by name using `docker compose run --rm
+  -e ALLOW_PRODUCTION_SEED -e SEED_ADMIN_PASSWORD -e SEED_REVIEWER_PASSWORD
+  -e SEED_ANNOTATOR_PASSWORD api python -m app.cli.seed`. Passwords are
+  never printed;
 - leave `VITE_API_URL` empty when FastAPI serves the SPA from the same origin;
 - use durable, backed-up PostgreSQL and object volumes (`compact_objects` for
   local mode);
